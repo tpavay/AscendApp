@@ -279,6 +279,10 @@ private actor MockLiveReplayLeaderboardRepository: LiveReplayLeaderboardReposito
     func fetchLiveClimbCompletedClimberCounts() async throws -> [String: Int] {
         [:]
     }
+
+    func fetchLiveClimbFirstAscents() async throws -> [String: LiveReplayFirstAscent] {
+        [:]
+    }
     private(set) var fetchFinisherStatusCount = 0
     private(set) var fetchCurrentUserBestCompletionCount = 0
     private(set) var fetchPublishStatusCount = 0

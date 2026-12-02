@@ -12,7 +12,6 @@ final class ProfileScreenViewModel {
     var firstAscentsHeld: [ProfileFirstAscentSummary] = []
     var openFirstAscents: [ProfileFirstAscentSummary] = []
     var otherUserSnapshot: ProfileSnapshot?
-    var comparison: ProfileComparisonSummary?
     var errorMessage: String?
     var isLoading = false
 
@@ -20,22 +19,31 @@ final class ProfileScreenViewModel {
         ownIdentity != nil
     }
 
-    private let profileRepository: ProfileRepository
+    private let profileRepository: any ProfileRemoteReading
     private let standingService: ProfileStandingService
     private let firstAscentService: ProfileFirstAscentService
+    private let storedOwnProfileLoader: @Sendable (String) async -> UserDisplayNameData?
     private var ownIdentity: ProfileUserIdentity?
     private var otherUserIdentity: ProfileUserIdentity?
     private var lastLoadedOwnKey: String?
     private var lastLoadedOtherKey: String?
+    /// What the network already answered for the climber on screen, so a restart that only
+    /// changes how the answer is drawn (the catalogue refreshed) never reads it again.
+    private var cachedBundle: (userId: String, bundle: ProfileRemoteBundle)?
+    private var cachedFirstAscentClaims: (userId: String, claims: [String: LiveReplayFirstAscent])?
 
     init(
-        profileRepository: ProfileRepository = .shared,
+        profileRepository: any ProfileRemoteReading = ProfileRepository.shared,
         standingService: ProfileStandingService = .shared,
-        firstAscentService: ProfileFirstAscentService = .shared
+        firstAscentService: ProfileFirstAscentService = .shared,
+        storedOwnProfileLoader: @escaping @Sendable (String) async -> UserDisplayNameData? = { userId in
+            try? await UserDataRepository.shared.getUserFromFirestore(userId: userId)
+        }
     ) {
         self.profileRepository = profileRepository
         self.standingService = standingService
         self.firstAscentService = firstAscentService
+        self.storedOwnProfileLoader = storedOwnProfileLoader
     }
 
     func loadOwnSupport(
@@ -75,10 +83,37 @@ final class ProfileScreenViewModel {
         openFirstAscents = summaries.open
     }
 
+    /// What the comparison needs of the viewer from the cloud: their stored identity and their
+    /// achievement ladder, read together. The viewer's standings and First Ascent scan are
+    /// left to the own profile, the only screen that draws them.
+    func loadViewerComparisonSupport(
+        userId: String,
+        displayName: String,
+        photoURL: URL?,
+        joinedAt: Date?,
+        taskKey: String
+    ) async {
+        guard lastLoadedOwnKey != taskKey else { return }
+        lastLoadedOwnKey = taskKey
+
+        async let loadedAchievements = loadAchievements(userId: userId)
+        ownIdentity = await loadOwnIdentity(
+            userId: userId,
+            displayName: displayName,
+            photoURL: photoURL,
+            joinedAt: joinedAt
+        )
+        achievements = await loadedAchievements
+    }
+
+    /// Loads the other climber for the comparison.
+    ///
+    /// The profile bundle is the content the screen draws, so the snapshot is published the
+    /// moment it arrives. The First Ascent count is one batched read started beside it and is
+    /// filled in when it lands, so it can be slow without holding the skeleton up.
     func loadOtherUser(
         userId: String,
         initialIdentity: ResolvedUserIdentity,
-        viewerSnapshot: ProfileSnapshot,
         climbs: [Climb],
         taskKey: String
     ) async {
@@ -97,51 +132,47 @@ final class ProfileScreenViewModel {
         let fallbackPhotoURL = initialIdentity.isHidden ? nil : initialIdentity.photoURL
         otherUserIdentity = seedIdentity
 
+        async let firstAscentClaims = loadFirstAscentClaims(userId: userId)
+
         do {
-            async let remoteBundle = profileRepository.fetchRemoteBundle(userId: userId)
-            async let loadedStandings = standingService.loadStandings(userId: userId)
-            async let firstAscentSummaries = firstAscentService.loadFirstAscentSummaries(
+            let bundle = try await loadRemoteBundle(userId: userId)
+            publishOtherUser(
                 userId: userId,
+                bundle: bundle,
+                held: [],
+                seedIdentity: seedIdentity,
+                fallbackDisplayName: fallbackDisplayName,
+                fallbackPhotoURL: fallbackPhotoURL,
                 climbs: climbs
             )
+            isLoading = false
 
-            let bundle = try await remoteBundle
-            let standings = await loadedStandings
-            let firstAscents = await firstAscentSummaries
-            // Another climber's titles come only from their achievement records, which only the
-            // finalizer writes. The banded `profile_stats` counters are owner-writable, so falling
-            // back to them let anyone show other climbers a CHAMPION count they never earned;
-            // no records read back is a measured zero.
-            let achievements = ProfileAchievementLadder(records: bundle.achievements)
-            let fallbackStats = Self.fallbackStatsSnapshot(
-                summaries: bundle.workoutSummaries,
-                firstAscentCount: firstAscents.held.count,
-                achievementCounts: achievements.counts
-            )
-            let stats = Self.mergedStats(remote: bundle.stats, fallback: fallbackStats)
-            otherUserIdentity = (bundle.identity ?? seedIdentity)?
-                .applyingPresentationFallback(
-                    displayName: fallbackDisplayName,
-                    photoURL: fallbackPhotoURL
+            // A claim read that failed leaves the count at zero, as an unreadable scan did.
+            if let claims = await firstAscentClaims, !Task.isCancelled {
+                let held = firstAscentService.heldFirstAscents(
+                    userId: userId,
+                    climbs: climbs,
+                    claims: claims
                 )
-
-            let snapshot = ProfileSnapshotBuilder.makeRemoteSnapshot(
-                demographics: otherUserDemographics(userId: userId),
-                stats: stats,
-                achievements: achievements,
-                standings: standings,
-                workoutSummaries: bundle.workoutSummaries,
-                firstAscentsHeld: firstAscents.held,
-                openFirstAscents: firstAscents.open,
-                climbs: climbs
-            )
-
-            otherUserSnapshot = snapshot
-            comparison = ProfileSnapshotBuilder.comparison(
-                viewer: viewerSnapshot,
-                otherUser: snapshot
-            )
+                guard !held.isEmpty else { return }
+                publishOtherUser(
+                    userId: userId,
+                    bundle: bundle,
+                    held: held,
+                    seedIdentity: seedIdentity,
+                    fallbackDisplayName: fallbackDisplayName,
+                    fallbackPhotoURL: fallbackPhotoURL,
+                    climbs: climbs
+                )
+            }
         } catch {
+            if Task.isCancelled {
+                // A restart is not a failed load: leave the screen as it is and let the next run
+                // answer, rather than painting an error over a profile that was only interrupted.
+                lastLoadedOtherKey = nil
+                isLoading = false
+                return
+            }
             errorMessage = "Couldn't load this profile right now."
             otherUserIdentity = seedIdentity
             otherUserSnapshot = ProfileSnapshotBuilder.makeRemoteSnapshot(
@@ -156,10 +187,65 @@ final class ProfileScreenViewModel {
                 openFirstAscents: [],
                 climbs: climbs
             )
-            comparison = nil
+            isLoading = false
         }
+    }
 
-        isLoading = false
+    private func loadRemoteBundle(userId: String) async throws -> ProfileRemoteBundle {
+        if let cachedBundle, cachedBundle.userId == userId {
+            return cachedBundle.bundle
+        }
+        let bundle = try await profileRepository.fetchRemoteBundle(userId: userId)
+        cachedBundle = (userId, bundle)
+        return bundle
+    }
+
+    private func loadFirstAscentClaims(userId: String) async -> [String: LiveReplayFirstAscent]? {
+        if let cachedFirstAscentClaims, cachedFirstAscentClaims.userId == userId {
+            return cachedFirstAscentClaims.claims
+        }
+        guard let claims = await firstAscentService.loadFirstAscentClaims() else { return nil }
+        cachedFirstAscentClaims = (userId, claims)
+        return claims
+    }
+
+    private func publishOtherUser(
+        userId: String,
+        bundle: ProfileRemoteBundle,
+        held: [ProfileFirstAscentSummary],
+        seedIdentity: ProfileUserIdentity?,
+        fallbackDisplayName: String,
+        fallbackPhotoURL: URL?,
+        climbs: [Climb]
+    ) {
+        // Another climber's titles come only from their achievement records, which only the
+        // finalizer writes. The banded `profile_stats` counters are owner-writable, so falling
+        // back to them let anyone show other climbers a CHAMPION count they never earned;
+        // no records read back is a measured zero.
+        let achievements = ProfileAchievementLadder(records: bundle.achievements)
+        let fallbackStats = Self.fallbackStatsSnapshot(
+            summaries: bundle.workoutSummaries,
+            firstAscentCount: held.count,
+            achievementCounts: achievements.counts
+        )
+        let stats = Self.mergedStats(remote: bundle.stats, fallback: fallbackStats)
+        otherUserIdentity = (bundle.identity ?? seedIdentity)?
+            .applyingPresentationFallback(
+                displayName: fallbackDisplayName,
+                photoURL: fallbackPhotoURL
+            )
+
+        // Standings are not drawn by the comparison, so they are not read for it.
+        otherUserSnapshot = ProfileSnapshotBuilder.makeRemoteSnapshot(
+            demographics: otherUserDemographics(userId: userId),
+            stats: stats,
+            achievements: achievements,
+            standings: [],
+            workoutSummaries: bundle.workoutSummaries,
+            firstAscentsHeld: held,
+            openFirstAscents: [],
+            climbs: climbs
+        )
     }
 
     /// Pre-populates the screen from the identity it was navigated with.
@@ -255,7 +341,7 @@ final class ProfileScreenViewModel {
         photoURL: URL?,
         joinedAt: Date?
     ) async -> ProfileUserIdentity {
-        let storedProfile = try? await UserDataRepository.shared.getUserFromFirestore(userId: userId)
+        let storedProfile = await storedOwnProfileLoader(userId)
         let storedDisplayName = storedProfile?.resolvedDisplayName
         let resolvedDisplayName: String
         if let storedDisplayName, !storedDisplayName.isEmpty {

@@ -26,6 +26,12 @@ final class StubLiveReplayLeaderboardService: LiveReplayLeaderboardServicing, @u
     /// listed reads as zero: its First Ascent is still open.
     var completedClimberCounts: [String: Int] = [:]
     private(set) var completedClimberCountsFetchCount = 0
+    /// Claimed First Ascents by `contextKey`, as the one batched read returns them.
+    var firstAscentsByContextKey: [String: LiveReplayFirstAscent] = [:]
+    var firstAscentsFetchFailure: (any Error)?
+    /// How long the batched First Ascent read stalls before answering.
+    var firstAscentsFetchDelaySeconds: Double?
+    private(set) var firstAscentsFetchCount = 0
     /// The frozen standing the server holds for a workout, and how many times it was asked for -
     /// the count is what proves a stored snapshot is served without a request.
     var completionRankSnapshot: LiveReplayCompletionRankSnapshot?
@@ -50,6 +56,17 @@ final class StubLiveReplayLeaderboardService: LiveReplayLeaderboardServicing, @u
     func fetchLiveClimbCompletedClimberCounts() async throws -> [String: Int] {
         completedClimberCountsFetchCount += 1
         return completedClimberCounts
+    }
+
+    func fetchLiveClimbFirstAscents() async throws -> [String: LiveReplayFirstAscent] {
+        firstAscentsFetchCount += 1
+        if let firstAscentsFetchDelaySeconds {
+            try? await Task.sleep(for: .seconds(firstAscentsFetchDelaySeconds))
+        }
+        if let firstAscentsFetchFailure {
+            throw firstAscentsFetchFailure
+        }
+        return firstAscentsByContextKey
     }
 
     func fetchSummary(
