@@ -136,6 +136,10 @@ final class ProfileScreenViewModel {
 
         do {
             let bundle = try await loadRemoteBundle(userId: userId)
+            guard !Task.isCancelled else {
+                abandonCancelledOtherUserLoad(taskKey: taskKey)
+                return
+            }
             publishOtherUser(
                 userId: userId,
                 bundle: bundle,
@@ -169,8 +173,7 @@ final class ProfileScreenViewModel {
             if Task.isCancelled {
                 // A restart is not a failed load: leave the screen as it is and let the next run
                 // answer, rather than painting an error over a profile that was only interrupted.
-                lastLoadedOtherKey = nil
-                isLoading = false
+                abandonCancelledOtherUserLoad(taskKey: taskKey)
                 return
             }
             errorMessage = "Couldn't load this profile right now."
@@ -189,6 +192,12 @@ final class ProfileScreenViewModel {
             )
             isLoading = false
         }
+    }
+
+    private func abandonCancelledOtherUserLoad(taskKey: String) {
+        guard lastLoadedOtherKey == taskKey else { return }
+        lastLoadedOtherKey = nil
+        isLoading = false
     }
 
     private func loadRemoteBundle(userId: String) async throws -> ProfileRemoteBundle {

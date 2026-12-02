@@ -217,6 +217,41 @@ struct ProfileComparisonLoadTests {
         #expect(viewModel.otherUserSnapshot != nil)
     }
 
+    @Test
+    func aSupersededLoadWhoseBundleLandsLateDoesNotOverwriteTheNewerLoad() async throws {
+        let climbs = [Self.climb(id: "climb-a")]
+        let service = StubLiveReplayLeaderboardService()
+        service.firstAscentsByContextKey = Self.claims([("climb-a", Self.otherUserId)], climbs: climbs)
+        let remote = FakeProfileRemote(bundleDelaySeconds: 0.5, bundleIgnoresCancellation: true)
+        let viewModel = Self.viewModel(remote: remote, liveReplay: service)
+
+        let superseded = Task {
+            await viewModel.loadOtherUser(
+                userId: Self.otherUserId,
+                initialIdentity: Self.initialIdentity,
+                climbs: [],
+                taskKey: "\(Self.otherUserId)-0"
+            )
+        }
+        try await Self.waitUntil { await remote.bundleFetchCount == 1 }
+        superseded.cancel()
+
+        // The catalogue refreshed while the first bundle read was still out.
+        await remote.setBundleDelay(nil)
+        await viewModel.loadOtherUser(
+            userId: Self.otherUserId,
+            initialIdentity: Self.initialIdentity,
+            climbs: climbs,
+            taskKey: "\(Self.otherUserId)-1"
+        )
+        #expect(viewModel.otherUserSnapshot?.firstAscentsHeld.count == 1)
+
+        await superseded.value
+        #expect(viewModel.otherUserSnapshot?.firstAscentsHeld.count == 1)
+        #expect(viewModel.errorMessage == nil)
+        #expect(!viewModel.isLoading)
+    }
+
     // MARK: - The viewer's load
 
     @Test
@@ -354,10 +389,16 @@ private actor FakeProfileRemote: ProfileRemoteReading {
     private(set) var achievementFetchCount = 0
     private let bundleFailure: (any Error)?
     private var bundleDelaySeconds: Double?
+    private let bundleIgnoresCancellation: Bool
 
-    init(bundleFailure: (any Error)? = nil, bundleDelaySeconds: Double? = nil) {
+    init(
+        bundleFailure: (any Error)? = nil,
+        bundleDelaySeconds: Double? = nil,
+        bundleIgnoresCancellation: Bool = false
+    ) {
         self.bundleFailure = bundleFailure
         self.bundleDelaySeconds = bundleDelaySeconds
+        self.bundleIgnoresCancellation = bundleIgnoresCancellation
     }
 
     func setBundleDelay(_ seconds: Double?) {
@@ -367,7 +408,12 @@ private actor FakeProfileRemote: ProfileRemoteReading {
     func fetchRemoteBundle(userId: String) async throws -> ProfileRemoteBundle {
         bundleFetchCount += 1
         if let bundleDelaySeconds {
-            try await Task.sleep(for: .seconds(bundleDelaySeconds))
+            if bundleIgnoresCancellation {
+                // Firestore finishes a read its Swift task no longer wants.
+                await Task.detached { try? await Task.sleep(for: .seconds(bundleDelaySeconds)) }.value
+            } else {
+                try await Task.sleep(for: .seconds(bundleDelaySeconds))
+            }
         }
         if let bundleFailure {
             throw bundleFailure
