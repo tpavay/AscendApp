@@ -65,17 +65,17 @@ Lint runs on ESLint 10 flat config (`functions/eslint.config.mjs`) with `typescr
 ESLint 8 and 9 both resolve `minimatch` 3, whose only available `brace-expansion` line is vulnerable to the unbounded-expansion DoS advisory; ESLint 10 is the first release whose tree resolves the patched `brace-expansion` 5.
 `eslint-config-google` and `eslint-plugin-import` were dropped in the same move: the former is eslintrc-only and unmaintained, and the latter still pins `minimatch` 3.
 Google's `max-len` rule is reproduced directly in the flat config, so do not re-add either package to restore it.
-ESLint 10, `@eslint/config-array` and `@typescript-eslint/typescript-estree` declare `minimatch` as `^10.2.x`, a range that cannot admit the patched 11.0.1, so `functions/package.json` overrides `minimatch` to `^11.0.1`.
-Dropping the override reintroduces the globparts-amplification denial of service (GHSA-g3hv-75wg-m249), which fails `Functions Verify` on every backend pull request.
+ESLint 10, `@eslint/config-array` and `@typescript-eslint/typescript-estree` declare `minimatch` as `^10.2.x`, a range that cannot admit the patched 11.0.8, so `functions/package.json` overrides `minimatch` to `^11.0.8`.
+Dropping the override reintroduces the globparts-amplification denial of service (GHSA-g3hv-75wg-m249), and an override below 11.0.8 reintroduces the advisories covering every release through 11.0.7 (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and GHSA-hqmv-qgp3-jx75); either fails `Functions Verify` on every backend pull request.
 The tree is lint-only, and `npm run lint` passes on the 11 line unchanged.
-Remove the override once the resolved ESLint and `typescript-eslint` lines declare a `minimatch` range that admits only 11.0.1 or later.
+Remove the override once the resolved ESLint and `typescript-eslint` lines declare a `minimatch` range that admits only 11.0.8 or later.
 
 Do not re-add `firebase-functions-test` without a test that imports it.
 The existing suite uses Node's test runner and injectable gateways, so the unused package only added the vulnerable `ts-deepmerge` tree.
 
 ## Web
 
-Keep Astro at or above 7.3.8.
+Keep Astro at or above 7.4.7, because every release through 7.4.6 is covered by GHSA-mh32-jxcr-mh9f and GHSA-r3h5-4585-7x3w.
 Astro 6.4.8 became vulnerable to new XSS advisories and capped `sharp` at the unpatched 0.34 line, so the website accepted Astro 7's Rust compiler and changed HTML whitespace defaults.
 Astro 7.1.0 through 7.3.2 are covered by the View Transitions CSS injection advisory (GHSA-mpr7-6m5w-76rw), which failed `Web Verify` on 2026-10-23.
 Astro 7.3.8 declares `sharp` as `^0.35.4`, past the inherited libvips advisory that covers every release below 0.35.0, so the `sharp` override that guarded the older `^0.34.0 || ^0.35.0` range was removed.
