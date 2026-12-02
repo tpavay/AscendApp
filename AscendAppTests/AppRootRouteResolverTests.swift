@@ -4,75 +4,69 @@ import Testing
 
 struct AppRootRouteResolverTests {
     @Test
-    func resolvesSignedOutWhenThereIsNoAuthenticatedUser() {
+    func resolvesTheOnboardingWhenThereIsNoAuthenticatedUser() {
         let route = AppRootRouteResolver.resolve(
             updatePresentation: nil,
             authenticationState: .authenticated,
             userId: nil,
-            postAuthOnboardingPhase: .complete,
             entitlementState: .active(["app_access"]),
             requiredEntitlementID: "app_access"
         )
 
-        #expect(route == .signedOut)
+        #expect(route == .preAuthOnboarding)
     }
 
-    /// An authenticated state with no account behind it is nobody signed in, and takes the same
-    /// signed-out decision as any other: with the v3 onboarding on it never falls to the landing.
+    /// Nobody signed in gets the onboarding, however the question is asked. There is no switch and
+    /// no other signed-out screen, so a fresh install and a climber who just signed out are
+    /// indistinguishable here.
     @Test
-    func anAuthenticatedStateWithNoUserTakesTheSignedOutDecision() {
-        func route(showsV3: Bool?) -> AppRootRoute {
-            AppRootRouteResolver.resolve(
-                updatePresentation: nil,
-                authenticationState: .authenticated,
-                userId: nil,
-                postAuthOnboardingPhase: .complete,
-                entitlementState: .active(["app_access"]),
-                requiredEntitlementID: "app_access",
-                showsPreAuthOnboardingV3: showsV3
-            )
-        }
-
-        #expect(route(showsV3: true) == .preAuthOnboarding)
-        #expect(route(showsV3: nil) == .signedOutHold)
-        #expect(route(showsV3: false) == .signedOut)
-    }
-
-    @Test
-    func resolvesSigningInBeforeUserIsAvailable() {
-        let route = AppRootRouteResolver.resolve(
+    func aSignedOutClimberAlwaysGetsTheOnboarding() {
+        let signedOut = AppRootRouteResolver.resolve(
             updatePresentation: nil,
-            authenticationState: .authenticatingWithApple,
+            authenticationState: .unauthenticated,
             userId: nil,
-            postAuthOnboardingPhase: .signedOut,
             entitlementState: .unknown,
             requiredEntitlementID: "app_access"
         )
-
-        #expect(route == .signingIn)
-    }
-
-    @Test
-    func resolvesOnboardingBeforeCheckingAccess() {
-        let route = AppRootRouteResolver.resolve(
+        let noAccountBehindAuthenticated = AppRootRouteResolver.resolve(
             updatePresentation: nil,
             authenticationState: .authenticated,
-            userId: "user-1",
-            postAuthOnboardingPhase: .onboarding(.stairStepperBaseline),
-            entitlementState: .inactive,
+            userId: nil,
+            entitlementState: .active(["app_access"]),
             requiredEntitlementID: "app_access"
         )
 
-        #expect(route == .onboarding(.stairStepperBaseline))
+        #expect(signedOut == .preAuthOnboarding)
+        #expect(noAccountBehindAuthenticated == .preAuthOnboarding)
     }
 
     @Test
-    func resolvesPaywallWhenOnboardingIsCompleteWithoutAccess() {
+    func aSignInWaitingOnAProviderKeepsTheSignInScreenMounted() {
+        // 1.3.0 swapped the whole onboarding for a spinner the instant Apple was tapped, in the same
+        // turn the sheet was raised. The screen that asked is the one a refusal has to land on.
+        for state in [
+            AuthenticationState.authenticatingWithApple,
+            .authenticatingWithGoogle,
+            .authenticatingWithInternalQA
+        ] {
+            let route = AppRootRouteResolver.resolve(
+                updatePresentation: nil,
+                authenticationState: state,
+                userId: nil,
+                entitlementState: .unknown,
+                requiredEntitlementID: "app_access"
+            )
+
+            #expect(route == .preAuthOnboarding, "\(state) left the sign-in screen")
+        }
+    }
+
+    @Test
+    func resolvesPaywallWithoutAccess() {
         let route = AppRootRouteResolver.resolve(
             updatePresentation: nil,
             authenticationState: .authenticated,
             userId: "user-1",
-            postAuthOnboardingPhase: .complete,
             entitlementState: .inactive,
             requiredEntitlementID: "app_access"
         )
@@ -86,7 +80,6 @@ struct AppRootRouteResolverTests {
             updatePresentation: nil,
             authenticationState: .authenticated,
             userId: "user-1",
-            postAuthOnboardingPhase: .complete,
             entitlementState: .inactive,
             requiredEntitlementID: "app_access",
             allowsUnentitledAppAccess: true
@@ -96,12 +89,11 @@ struct AppRootRouteResolverTests {
     }
 
     @Test
-    func resolvesMainAppWhenOnboardingIsCompleteWithAccess() {
+    func resolvesMainAppWithAccess() {
         let route = AppRootRouteResolver.resolve(
             updatePresentation: nil,
             authenticationState: .authenticated,
             userId: "user-1",
-            postAuthOnboardingPhase: .complete,
             entitlementState: .active(["app_access"]),
             requiredEntitlementID: "app_access"
         )
@@ -115,7 +107,6 @@ struct AppRootRouteResolverTests {
             updatePresentation: nil,
             authenticationState: .authenticated,
             userId: "user-1",
-            postAuthOnboardingPhase: .complete,
             entitlementState: .unknown,
             requiredEntitlementID: "app_access"
         )
@@ -129,7 +120,6 @@ struct AppRootRouteResolverTests {
             updatePresentation: nil,
             authenticationState: .authenticated,
             userId: "user-1",
-            postAuthOnboardingPhase: .complete,
             entitlementState: .unknown,
             requiredEntitlementID: "app_access",
             allowsUnentitledAppAccess: true
@@ -153,7 +143,6 @@ struct AppRootRouteLockoutPrecedenceTests {
             updatePresentation: .required,
             authenticationState: .authenticated,
             userId: "user-1",
-            postAuthOnboardingPhase: .complete,
             entitlementState: .inactive,
             requiredEntitlementID: "app_access"
         )
@@ -177,35 +166,11 @@ struct AppRootRouteLockoutPrecedenceTests {
                 updatePresentation: .required,
                 authenticationState: state,
                 userId: nil,
-                postAuthOnboardingPhase: .signedOut,
                 entitlementState: .unknown,
                 requiredEntitlementID: "app_access"
             )
 
             #expect(route == .updateRequired, "\(state) escaped the lockout")
-        }
-    }
-
-    @Test("No onboarding phase can outrank the lockout", .bug(id: 429))
-    func lockoutOutranksEveryOnboardingPhase() {
-        let phases: [PostAuthOnboardingPhase] = [
-            .signedOut,
-            .resolving,
-            .onboarding(.stairStepperBaseline),
-            .complete
-        ]
-
-        for phase in phases {
-            let route = AppRootRouteResolver.resolve(
-                updatePresentation: .required,
-                authenticationState: .authenticated,
-                userId: "user-1",
-                postAuthOnboardingPhase: phase,
-                entitlementState: .inactive,
-                requiredEntitlementID: "app_access"
-            )
-
-            #expect(route == .updateRequired, "\(phase) escaped the lockout")
         }
     }
 
@@ -222,7 +187,6 @@ struct AppRootRouteLockoutPrecedenceTests {
                 updatePresentation: .required,
                 authenticationState: .authenticated,
                 userId: "user-1",
-                postAuthOnboardingPhase: .complete,
                 entitlementState: entitlementState,
                 requiredEntitlementID: "app_access"
             )
@@ -238,7 +202,6 @@ struct AppRootRouteLockoutPrecedenceTests {
             updatePresentation: .required,
             authenticationState: .authenticated,
             userId: "user-1",
-            postAuthOnboardingPhase: .complete,
             entitlementState: .active(["app_access"]),
             requiredEntitlementID: "app_access",
             allowsUnentitledAppAccess: true
@@ -251,20 +214,18 @@ struct AppRootRouteLockoutPrecedenceTests {
     /// anybody off their route - that is the whole difference between the two verdicts.
     @Test("The recommended nudge changes no route", .bug(id: 429))
     func recommendedUpdateLeavesEveryRouteAlone() {
-        let cases: [(AuthenticationState, PostAuthOnboardingPhase, MonetizationEntitlementState, AppRootRoute)] = [
-            (.unauthenticated, .signedOut, .unknown, .signedOut),
-            (.restoringSession, .signedOut, .unknown, .restoringSession),
-            (.authenticated, .onboarding(.stairStepperBaseline), .inactive, .onboarding(.stairStepperBaseline)),
-            (.authenticated, .complete, .inactive, .paywall),
-            (.authenticated, .complete, .active(["app_access"]), .mainApp)
+        let cases: [(AuthenticationState, MonetizationEntitlementState, AppRootRoute)] = [
+            (.unauthenticated, .unknown, .preAuthOnboarding),
+            (.restoringSession, .unknown, .restoringSession),
+            (.authenticated, .inactive, .paywall),
+            (.authenticated, .active(["app_access"]), .mainApp)
         ]
 
-        for (authenticationState, phase, entitlementState, expected) in cases {
+        for (authenticationState, entitlementState, expected) in cases {
             let route = AppRootRouteResolver.resolve(
                 updatePresentation: .recommended,
                 authenticationState: authenticationState,
                 userId: "user-1",
-                postAuthOnboardingPhase: phase,
                 entitlementState: entitlementState,
                 requiredEntitlementID: "app_access"
             )
@@ -278,14 +239,12 @@ struct AppRootRouteLockoutPrecedenceTests {
 struct AppRootRouteFreeWeekTests {
     private func routeAtTheGate(
         entitlementState: MonetizationEntitlementState,
-        freeWeekAccess: FreeWeekRoutingAccess,
-        postAuthOnboardingPhase: PostAuthOnboardingPhase = .complete
+        freeWeekAccess: FreeWeekRoutingAccess
     ) -> AppRootRoute {
         AppRootRouteResolver.resolve(
             updatePresentation: nil,
             authenticationState: .authenticated,
             userId: "user-1",
-            postAuthOnboardingPhase: postAuthOnboardingPhase,
             entitlementState: entitlementState,
             requiredEntitlementID: "app_access",
             freeWeekAccess: freeWeekAccess
@@ -319,20 +278,16 @@ struct AppRootRouteFreeWeekTests {
     }
 
     @Test
-    func aFreeWeekNeverSkipsOnboardingOrTheUpdateLockout() {
-        #expect(
-            routeAtTheGate(
-                entitlementState: .inactive,
-                freeWeekAccess: .live,
-                postAuthOnboardingPhase: .onboarding(.first)
-            ) == .onboarding(.first)
+    func aFreeWeekNeverSkipsTheUpdateLockout() {
+        let route = AppRootRouteResolver.resolve(
+            updatePresentation: .required,
+            authenticationState: .authenticated,
+            userId: "user-1",
+            entitlementState: .inactive,
+            requiredEntitlementID: "app_access",
+            freeWeekAccess: .live
         )
-        #expect(
-            routeAtTheGate(
-                entitlementState: .inactive,
-                freeWeekAccess: .live,
-                postAuthOnboardingPhase: .resolving
-            ) == .resolving
-        )
+
+        #expect(route == .updateRequired)
     }
 }

@@ -47,7 +47,8 @@ enum PreAuthOnboardingNotificationChoice: String, Codable, Equatable, Sendable {
     case allowed
     /// Turn on was tapped and iOS declined.
     case denied
-    /// Not now.
+    /// Not now, from a build before the primer lost its Not now (Guideline 5.1.1(iv)). Only ever
+    /// decoded from an answer an older build saved; no screen writes it any more.
     case skipped
 }
 
@@ -119,8 +120,7 @@ extension PreAuthOnboardingAnswers {
     }
 }
 
-/// The one place pre-sign-in answers live, grown from the older `PreAuthOnboardingSurveyStore`
-/// that the post-sign-in flow still reads while the switch is off.
+/// The one place pre-sign-in answers live.
 ///
 /// One JSON value under one key, so a screen never leaves the answers half written and an
 /// undecodable value reads as "nothing answered" rather than failing the flow.

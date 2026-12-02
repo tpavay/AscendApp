@@ -96,7 +96,8 @@ struct OnboardingV3KitEvidenceTests {
             let recognized = try await screen.recognizedText(scale: 2).lowercased()
             let copy = try await screen.copy()
             #expect(copy.contains("connect apple health"), "\(copy)")
-            #expect(copy.contains("skip"), "\(copy)")
+            #expect(!copy.contains("skip"), "06 has no way past the request (Guideline 5.1.1(iv)): \(copy)")
+            #expect(copy.contains("you can always connect this in settings."), "\(copy)")
             #expect(recognized.contains("connect apple"), "legible, not just in the tree: \(recognized)")
             try screen.photograph(named: "onboarding-v3-health-connect-se-accessibility3")
         }
@@ -291,20 +292,6 @@ struct OnboardingV3KitEvidenceTests {
                 #expect(pixels.count(in: letterSide) { $0.isClose(to: rgba(letters)) } > 200, "\(name): the letters")
                 #expect(pixels.count(in: letterSide) { $0.isClose(to: rgba(mark)) } == 0, "\(name): no A colour on the letters")
             }
-        }
-    }
-
-    @Test
-    func theSignedOutHoldIsTheWordmarkOnBlackAndNothingElse() async throws {
-        try await RenderedScreen.host(
-            SignedOutHoldView(),
-            size: CGSize(width: 390, height: 844),
-            settle: .turns(12)
-        ) { screen in
-            let wordmark = try #require(try await screen.frame(ofElementLabelled: "Ascend"))
-            #expect(abs(wordmark.midX - 195) < 1, "\(wordmark)")
-            #expect(try await screen.copy().contains("ascend"))
-            try screen.photograph(named: "onboarding-v3-signed-out-hold")
         }
     }
 
