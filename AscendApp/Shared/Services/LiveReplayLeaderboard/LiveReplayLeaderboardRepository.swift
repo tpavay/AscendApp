@@ -15,6 +15,12 @@ protocol LiveReplayLeaderboardRepository: Sendable {
     /// per pin. A landmark with no board is absent, which reads as zero.
     func fetchLiveClimbCompletedClimberCounts() async throws -> [String: Int]
 
+    /// The claimed First Ascent of every `live_climb` board, keyed by board document id
+    /// (`LiveReplayLeaderboardContext.contextKey`), from the same one query as the counts above.
+    /// A board nobody has claimed is absent. It answers what `fetchSummary(...).firstAscent`
+    /// answers for each board, without a read per climb.
+    func fetchLiveClimbFirstAscents() async throws -> [String: LiveReplayFirstAscent]
+
     func fetchSummary(
         context: LiveReplayLeaderboardContext
     ) async throws -> LiveReplayLeaderboardSummary

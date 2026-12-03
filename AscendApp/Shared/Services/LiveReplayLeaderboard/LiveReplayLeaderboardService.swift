@@ -11,6 +11,9 @@ protocol LiveReplayLeaderboardServicing: Sendable {
     /// Distinct finishers per landmark, keyed by climb id, in one bounded read.
     func fetchLiveClimbCompletedClimberCounts() async throws -> [String: Int]
 
+    /// Every claimed First Ascent, keyed by `LiveReplayLeaderboardContext.contextKey`, in one read.
+    func fetchLiveClimbFirstAscents() async throws -> [String: LiveReplayFirstAscent]
+
     func fetchCompletionRank(
         context: LiveReplayLeaderboardContext,
         completionDurationSeconds: TimeInterval,
@@ -133,6 +136,13 @@ actor LiveReplayLeaderboardService: LiveReplayLeaderboardServicing {
         let repository = repository
         return try await withLiveReplayLeaderboardTimeout(seconds: fetchTimeoutSeconds) {
             try await repository.fetchLiveClimbCompletedClimberCounts()
+        }
+    }
+
+    func fetchLiveClimbFirstAscents() async throws -> [String: LiveReplayFirstAscent] {
+        let repository = repository
+        return try await withLiveReplayLeaderboardTimeout(seconds: fetchTimeoutSeconds) {
+            try await repository.fetchLiveClimbFirstAscents()
         }
     }
 
