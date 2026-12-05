@@ -54,6 +54,8 @@ extension GoLink {
         case emailPaywallAbandoned = "email-paywall-abandoned"
         case emailFreeWeekUnused = "email-free-week-unused"
         case emailTrialReminder = "email-trial-reminder"
+        case emailWeeklyRecap = "email-weekly-recap"
+        case emailMonthlyRecap = "email-monthly-recap"
         case instagram
         case tiktok
         case youtube

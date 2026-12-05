@@ -151,7 +151,14 @@ test("only Safari itself counts as plain Mobile Safari", () => {
 
 test("an email link on an iPhone outside Safari tries the app once and offers both choices, without a redirect", () => {
   for (const name of ["chrome", "firefox", "edge", "googleApp", "gmailViewer", "instagram"]) {
-    for (const tag of ["email-paywall-abandoned", "email-free-week-unused", "email-trial-reminder"]) {
+    const emailTags = [
+      "email-paywall-abandoned",
+      "email-free-week-unused",
+      "email-trial-reminder",
+      "email-weekly-recap",
+      "email-monthly-recap"
+    ];
+    for (const tag of emailTags) {
       const plan = handoffPlan(USER_AGENTS[name], `?src=${tag}`);
       assert.equal(plan.mode, "app", `${name} ${tag}`);
       assert.equal(plan.appURL, `ascendapp://go?src=${tag}`);
@@ -196,7 +203,18 @@ test("every other visit keeps the store hand-off and never tries the app", () =>
 });
 
 test("the app link carries only a tag the app knows", () => {
-  for (const tag of ["email-paywall-abandoned", "email-free-week-unused", "email-trial-reminder", "instagram", "tiktok", "youtube", "facebook"]) {
+  const tags = [
+    "email-paywall-abandoned",
+    "email-free-week-unused",
+    "email-trial-reminder",
+    "email-weekly-recap",
+    "email-monthly-recap",
+    "instagram",
+    "tiktok",
+    "youtube",
+    "facebook"
+  ];
+  for (const tag of tags) {
     assert.equal(appOpenURL(tag), `ascendapp://go?src=${tag}`);
   }
   assert.equal(appOpenURL(" Email-Trial-Reminder "), "ascendapp://go?src=email-trial-reminder");

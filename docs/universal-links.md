@@ -1,7 +1,7 @@
 # Universal links
 
 `https://ascendstepper.com/go?src=<tag>` opens the Ascend app on an iPhone that has it, and opens the App Store on one that does not.
-The three lifecycle emails (`docs/lifecycle-drip-emails.md`) and every social bio (`docs/social-bio-link.md`) carry that one link.
+The three lifecycle emails (`docs/lifecycle-drip-emails.md`), the weekly and monthly recap emails and every social bio (`docs/social-bio-link.md`) carry that one link.
 
 ## What happens when it is tapped
 
@@ -84,7 +84,7 @@ An installed build that has been told to stop claiming the link simply goes back
 
 | Parameter | Values |
 |---|---|
-| `src` | `email-paywall-abandoned`, `email-free-week-unused`, `email-trial-reminder`, `instagram`, `tiktok`, `youtube`, `facebook`, `none` (no `src`), `other` (any other `src`) |
+| `src` | `email-paywall-abandoned`, `email-free-week-unused`, `email-trial-reminder`, `email-weekly-recap`, `email-monthly-recap`, `instagram`, `tiktok`, `youtube`, `facebook`, `none` (no `src`), `other` (any other `src`) |
 
 `src` is bounded on purpose (`ascend-analytics`): an unregistered tag is `other`, never the text a stranger put in a URL.
 A new email gets a case in `GoLink.Source` and a row here.

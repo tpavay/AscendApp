@@ -22,7 +22,9 @@
  * send keeps every rule the emails always had: an email address is
  * required, consent is gated at enqueue, the dedupe key is per climber per
  * period, and a zero-activity climber who has already come back (latest
- * workout at or after the period's end) gets no "we missed you" email. A
+ * workout at or after the period's end) gets no "we missed you" email. That
+ * email also stops after a few gaps (`INACTIVE_EMAIL_GAPS`), and on a Monday
+ * that is also the 1st a climber who is emailed the month gets only that. A
  * `never_climbed` recap is app-only - that gap belongs to the
  * onboarding-abandonment lifecycle emails, not this one, so a brand-new
  * signup mid-onboarding is never told "we missed you". If compose never ran
@@ -120,13 +122,15 @@
  * the daily activity calendar; a zero-activity climber's is one indexed
  * `orderBy("startedAt", "desc").limit(1)` read of their latest workout
  * before the period closed, for the real gap
- * (`fetchLatestWorkoutStartedAt`). Neither is a scan. The send step adds one
- * more of those latest-workout reads per zero-activity recap, unbounded by
- * the period this time, because "already came back" is a fact about 13:00,
- * not about 00:30. Per-recipient composition, and per-recipient enqueue,
- * run with bounded concurrency (`RECIPIENT_CONCURRENCY`), not sequentially,
- * so a large cohort cannot run the 540s invocation out the clock and
- * silently strand the rest of a period's recipients - a timed-out
+ * (`fetchLatestWorkoutStartedAt`). Neither is a scan. An active climber also
+ * costs one read of their few newest devices, for their calendar's time zone.
+ * The send step adds one more of those latest-workout reads per zero-activity
+ * recap, unbounded by the period this time, because "already came back" is a
+ * fact about 13:00, not about 00:30. Per-recipient composition, and
+ * per-recipient enqueue, run with bounded concurrency
+ * (`RECIPIENT_CONCURRENCY`), not sequentially, so a large cohort cannot run
+ * the 540s invocation out the clock and silently strand the rest of a
+ * period's recipients - a timed-out
  * `onSchedule` run is not resumed where it stopped.
  *
  * DOCUMENTED ASSUMPTIONS:
@@ -135,17 +139,26 @@
  *     (leaderboardAchievements.ts) - see COMPOSE WAITS FOR THE FINALIZER.
  *     Send time: weekly Monday 13:00 UTC, monthly the 1st at 13:00 UTC,
  *     unchanged from when the email composed itself.
- *   - The monthly recap does not suppress the weekly recap in the same
- *     calendar week (the two answer different questions - "last week" vs.
- *     "last month" - and neither is a subset view of the other; a week can
- *     straddle a month boundary, so nesting them is not even well-defined).
- *   - The CTA in every recap email is the App Store listing
- *     (`https://apps.apple.com/app/id6757202987`, Ascend's production App
- *     Store Connect app id), not a deep link into the app - no `/app/...`
- *     hosting route or universal link exists yet. A landmark named in copy
- *     (a finished landmark, a suggested comeback climb) is text only, never
- *     a link target. Upgrading the CTA to a universal link is a later,
- *     separate change.
+ *   - A climber gets one recap email a morning: when the 1st is a Monday,
+ *     the weekly send leaves out everyone the monthly email goes to
+ *     (`monthlyEmailGoesInstead`). It asks rather than assumes, so a month
+ *     compose never stored, or a monthly type this environment does not
+ *     deliver, still leaves the climber their weekly email. Only the email
+ *     is held back - the weekly recap is composed and stored either way, so
+ *     the app shows both.
+ *   - "We missed you" goes out when the stored gap reads 1, 2 or 4 weeks, or
+ *     1, 2 or 3 months, and then not again until the climber climbs. A recap
+ *     with no last climb to measure from sends nothing, because its gap
+ *     would read the same every period and never reach the end.
+ *   - The CTA in every recap email is `https://ascendstepper.com/go`, tagged
+ *     `email-weekly-recap` or `email-monthly-recap`, which iOS hands to the
+ *     app (docs/universal-links.md). A landmark named in copy (a finished
+ *     landmark, a suggested comeback climb) is text only, never a link
+ *     target.
+ *   - The activity calendar buckets steps by the climber's own calendar day
+ *     (`resolveClimberTimeZone`), while the period stays a UTC window. A climb
+ *     whose local date falls outside the window is drawn on the nearest day
+ *     inside it, so every climb the totals count is on the grid.
  *   - Delta chips are built only for a genuine improvement over the prior
  *     period - never a decline or an unchanged figure - so the recap can
  *     never read as a scolding. A flat or down period simply shows no chip
@@ -188,13 +201,14 @@
  *     (`ProfileAchievementCatalogue`, `ascend-leaderboards`): a rank badge is
  *     "Top 10" for any achievement rank <= 10 (the app's own cumulative
  *     counting - a Top 1 or Top 3 finish also counts toward Top 10) and
- *     "Top 100" for 11-100, sourced from the same achievement record the
- *     rank hero already reads elsewhere, never re-derived from this file's
- *     in-memory `rankActiveCohort` standing (a different, uncapped ranking
- *     over a potentially larger cohort than the finalizer's own top-250
- *     read). No Top 1/Top 3/podium-medal badge is shown here - the captain's
- *     ask named exactly Top 10, Top 100, and First Ascent, and the rank hero
- *     already states the exact placement precisely.
+ *     "Top 100" for 11-100, each shown only when enough climbers were ranked
+ *     for it to mean something (`RANK_BADGE_TIERS`), sourced from the same
+ *     achievement record the rank hero already reads elsewhere, never
+ *     re-derived from this file's in-memory `rankActiveCohort` standing (a
+ *     different, uncapped ranking over a potentially larger cohort than the
+ *     finalizer's own top-250 read). No Top 1/Top 3/podium-medal badge is
+ *     shown here - the captain's ask named exactly Top 10, Top 100, and First
+ *     Ascent, and the rank hero already states the exact placement precisely.
  *   - "Landmarks finished" (the active-recap stat, distinct from First
  *     Ascents above) uses `climbCompletions.ts`'s
  *     `parseCompletedLandmarkWorkout` (the single definition of "finished a
@@ -239,7 +253,13 @@ import {
   referenceStepCount,
 } from "./climbDropNotifications";
 import {runWithBoundedConcurrency} from "./concurrency";
-import {APP_STORE_URL} from "./email/config";
+import {localMomentIn} from "./email/birthday";
+import {resolveClimberTimeZone} from "./email/climberTimeZone";
+import {
+  goLinkURL,
+  isEmailTypeEnabled,
+  transactionalEmailConfig,
+} from "./email/config";
 import {keepNewestRow} from "./leaderboardResults";
 import {
   enqueueLifecycleEmailIfAllowed,
@@ -423,6 +443,10 @@ export interface RecapSendSummary {
   recapCount: number;
   /** True when compose left nothing to send for the period. */
   recapsMissing: boolean;
+  /** "We missed you" recaps whose gap is not one the email goes out at. */
+  skippedGapCap: number;
+  /** Weekly recaps not emailed because the monthly goes out that morning. */
+  skippedForMonthly: number;
   skippedNeverClimbed: number;
   skippedNoEmail: number;
   suppressed: number;
@@ -463,18 +487,50 @@ export function buildRecapDocumentId(
 }
 
 /**
- * Builds the real Top 10 / Top 100 badge earned for an achievement rank -
- * the app's own cumulative counting (a Top 1 or Top 3 finish also counts
- * toward Top 10), collapsed to exactly the two badges the captain asked
- * for. No Top 1/Top 3/podium-medal badge exists here; the rank hero already
- * states the exact placement.
+ * The two rank badges a recap email can show, best first. `minimumClimbers`
+ * is twice the tier: below it the badge covers more than half of everyone
+ * ranked, which is true and says nothing (a "Top 10" at rank 7 of 8).
+ */
+const RANK_BADGE_TIERS = [
+  {id: "top10", label: "Top 10", maximumRank: 10, minimumClimbers: 20},
+  {id: "top100", label: "Top 100", maximumRank: 100, minimumClimbers: 200},
+] as const;
+
+/**
+ * Builds the Top 10 / Top 100 badge a recap email shows for an achievement
+ * rank - the app's own cumulative counting (a Top 1 or Top 3 finish also
+ * counts toward Top 10), collapsed to exactly the two badges the captain
+ * asked for. No Top 1/Top 3/podium-medal badge exists here; the rank hero
+ * already states the exact placement.
  * @param {number} rank - The closed period's achievement rank (from the
  *   `global_steps_{cadence}_{periodKey}` record), always >= 1
- * @return {RecapEarnedBadge} The earned rank badge
+ * @param {number} climberCount - Climbers ranked in that period
+ * @return {RecapEarnedBadge | undefined} The badge, or nothing when too few
+ *   climbers were ranked for it to mean anything
  */
-export function buildRankBadge(rank: number): RecapEarnedBadge {
-  const id = rank <= 10 ? "top10" : "top100";
-  return {detail: "globally", id, label: id === "top10" ? "Top 10" : "Top 100"};
+export function buildRankBadge(
+  rank: number,
+  climberCount: number
+): RecapEarnedBadge | undefined {
+  const tier = RANK_BADGE_TIERS.find((candidate) =>
+    rank <= candidate.maximumRank &&
+    climberCount >= candidate.minimumClimbers);
+  return tier ? {id: tier.id, label: tier.label} : undefined;
+}
+
+/** The `src` tag each cadence's button carries (`GoLink.Source`). */
+const RECAP_LINK_SOURCES: Record<RecapCadence, string> = {
+  monthly: "email-monthly-recap",
+  weekly: "email-weekly-recap",
+};
+
+/**
+ * The link both variants of a cadence's recap email carry.
+ * @param {RecapCadence} cadence - Weekly or monthly
+ * @return {string} The tagged `/go` link
+ */
+export function recapLink(cadence: RecapCadence): string {
+  return goLinkURL(RECAP_LINK_SOURCES[cadence]);
 }
 
 /**
@@ -810,12 +866,76 @@ export function monthsSince(since: Date, now: Date): number {
 }
 
 /**
+ * The gaps, in missed weeks or months, a "We missed you" email goes out at.
+ * After the last one the climber hears nothing more until they climb again.
+ */
+const INACTIVE_EMAIL_GAPS: Record<RecapCadence, readonly number[]> = {
+  monthly: [1, 2, 3],
+  weekly: [1, 2, 4],
+};
+
+/**
+ * Whether a zero-activity recap is one that is emailed. A recap with no last
+ * climb to measure from never is: its gap is only the closed period's own
+ * length, the same every period, so the cap could never end it.
+ * @param {RecapCadence} cadence - Weekly or monthly
+ * @param {StoredRecapInactive} inactive - The stored `inactive` map
+ * @return {boolean} True when "We missed you" goes out for it
+ */
+export function isInactiveEmailDue(
+  cadence: RecapCadence,
+  inactive: Pick<StoredRecapInactive, "gapCount" | "lastClimbAt">
+): boolean {
+  return inactive.lastClimbAt !== null &&
+    INACTIVE_EMAIL_GAPS[cadence].includes(inactive.gapCount);
+}
+
+/**
+ * Whether a closed week's recap would be emailed on the same morning as a
+ * monthly one: the Monday that ends it is also the 1st.
+ * @param {ClosedLeaderboardPeriod} period - The closed window
+ * @return {boolean} True for such a week
+ */
+export function sharesSendDayWithMonthly(
+  period: ClosedLeaderboardPeriod
+): boolean {
+  return period.timeFrame === "weekly" && period.endAt.getUTCDate() === 1;
+}
+
+/**
+ * The calendar day a climb is drawn on: its date on the climber's own clock.
+ * The period itself is a UTC window, so a climb near either end can read as
+ * the day before or after it; that one keeps the nearest day inside the
+ * period rather than dropping off the grid.
+ * @param {Date} startedAt - When the climb started, inside the period
+ * @param {string} timeZone - The climber's IANA zone
+ * @param {ClosedLeaderboardPeriod} period - The closed window
+ * @return {string} Day key ("YYYY-MM-DD")
+ */
+export function recapDayKey(
+  startedAt: Date,
+  timeZone: string,
+  period: ClosedLeaderboardPeriod
+): string {
+  const local = localMomentIn(startedAt, timeZone);
+  const key = dayKeyUTC(
+    new Date(Date.UTC(local.year, local.month - 1, local.day))
+  );
+  const firstKey = dayKeyUTC(period.startAt);
+  const lastKey = dayKeyUTC(addDaysUTC(period.endAt, -1));
+  if (key < firstKey) {
+    return firstKey;
+  }
+  return key > lastKey ? lastKey : key;
+}
+
+/**
  * Builds the period's activity calendar heatmap: one cell per day, plus
  * leading/trailing blank cells so a monthly grid aligns to its starting
  * weekday. A weekly grid is always exactly 7 filled cells, Monday first.
  * @param {ClosedLeaderboardPeriod} period - The closed window
- * @param {Map<string, number>} stepsByDayKey - Steps per UTC day
- *   ("YYYY-MM-DD") inside the period
+ * @param {Map<string, number>} stepsByDayKey - Steps per day of the period
+ *   ("YYYY-MM-DD", from `recapDayKey`)
  * @return {RecapCalendarCell[]} Calendar cells, Monday-aligned
  */
 export function buildCalendarCells(
@@ -1009,8 +1129,11 @@ export function buildActiveRecapEmailPayload(
       firstAscentNames.set(firstAscent.climbId, firstAscent.name);
     }
   }
+  const fieldSize = active.climberCount ?? 1;
   const earnedBadges: RecapEarnedBadge[] = [
-    active.awardRank !== null ? buildRankBadge(active.awardRank) : undefined,
+    active.awardRank !== null ?
+      buildRankBadge(active.awardRank, fieldSize) :
+      undefined,
     buildFirstAscentBadge(
       active.firstAscents.map((firstAscent) => firstAscent.climbId),
       firstAscentNames
@@ -1026,9 +1149,9 @@ export function buildActiveRecapEmailPayload(
       active.previousClimbs,
       deltaLabel
     ),
-    ctaUrl: APP_STORE_URL,
+    ctaUrl: recapLink(cadence),
     currentStreakWeeks: active.currentStreakWeeks ?? undefined,
-    fieldSize: active.climberCount ?? 1,
+    fieldSize,
     floorsDelta: buildDeltaChip(
       active.floors,
       active.previousFloors,
@@ -1050,16 +1173,18 @@ export function buildActiveRecapEmailPayload(
 
 /**
  * Maps a stored `inactive` recap onto the zero-activity email's payload.
+ * @param {RecapCadence} cadence - Weekly or monthly
  * @param {string} periodLabel - The stored period label
  * @param {StoredRecapInactive} inactive - The stored `inactive` map
  * @return {RecapInactivePayload} The email payload
  */
 export function buildInactiveRecapEmailPayload(
+  cadence: RecapCadence,
   periodLabel: string,
   inactive: StoredRecapInactive
 ): RecapInactivePayload {
   return {
-    ctaUrl: APP_STORE_URL,
+    ctaUrl: recapLink(cadence),
     earnedBadges: [
       buildHeldFirstAscentBadge(inactive.firstAscentsHeld),
     ].filter(
@@ -1372,7 +1497,8 @@ async function fetchUserEmail(
  * @param {ClosedLeaderboardPeriod} period - The closed window
  * @return {Promise<{completedClimbIds: string[], completedWorkoutIds:
  *   Set<string>, stepsByDayKey: Map<string, number>}>} Finished-landmark
- *   climb IDs, the workouts that finished them, and per-UTC-day step totals
+ *   climb IDs, the workouts that finished them, and step totals per day on
+ *   the climber's own calendar
  */
 async function fetchPeriodWorkoutDetails(
   firestore: admin.firestore.Firestore,
@@ -1383,14 +1509,27 @@ async function fetchPeriodWorkoutDetails(
   completedWorkoutIds: Set<string>;
   stepsByDayKey: Map<string, number>;
 }> {
-  const snapshot = await firestore
-    .collection(USERS_COLLECTION)
-    .doc(uid)
-    .collection(WORKOUTS_COLLECTION)
-    .where("startedAt", ">=", admin.firestore.Timestamp.fromDate(period.startAt))
-    .where("startedAt", "<", admin.firestore.Timestamp.fromDate(period.endAt))
-    .select("startedAt", "steps", "durationSeconds", "source", "sourceMetadata")
-    .get();
+  const [snapshot, timeZone] = await Promise.all([
+    firestore
+      .collection(USERS_COLLECTION)
+      .doc(uid)
+      .collection(WORKOUTS_COLLECTION)
+      .where(
+        "startedAt",
+        ">=",
+        admin.firestore.Timestamp.fromDate(period.startAt)
+      )
+      .where("startedAt", "<", admin.firestore.Timestamp.fromDate(period.endAt))
+      .select(
+        "startedAt",
+        "steps",
+        "durationSeconds",
+        "source",
+        "sourceMetadata"
+      )
+      .get(),
+    resolveClimberTimeZone(firestore, uid),
+  ]);
 
   const completedClimbIds: string[] = [];
   const completedWorkoutIds = new Set<string>();
@@ -1408,7 +1547,7 @@ async function fetchPeriodWorkoutDetails(
     const startedAt = data.startedAt;
     const steps = numberValue(data.steps);
     if (startedAt instanceof admin.firestore.Timestamp && steps > 0) {
-      const key = dayKeyUTC(startedAt.toDate());
+      const key = recapDayKey(startedAt.toDate(), timeZone, period);
       stepsByDayKey.set(key, (stepsByDayKey.get(key) ?? 0) + steps);
     }
   }
@@ -2055,6 +2194,41 @@ export async function runRecapCompose(
 }
 
 /**
+ * Whether a climber's weekly email gives way to a monthly one: the week
+ * closed on the 1st, compose stored a monthly recap that is emailed, and this
+ * environment delivers that email. Anything less and the weekly email goes,
+ * so a climber is never left with neither.
+ * @param {admin.firestore.Firestore} firestore - Admin Firestore instance
+ * @param {string} uid - Firebase Auth user ID
+ * @param {ClosedLeaderboardPeriod} period - The period being sent
+ * @return {Promise<boolean>} True when only the monthly email should go
+ */
+async function monthlyEmailGoesInstead(
+  firestore: admin.firestore.Firestore,
+  uid: string,
+  period: ClosedLeaderboardPeriod
+): Promise<boolean> {
+  if (!sharesSendDayWithMonthly(period)) {
+    return false;
+  }
+  const month = previousPeriod("monthly", period.endAt);
+  const snapshot = await firestore
+    .collection(USERS_COLLECTION)
+    .doc(uid)
+    .collection(RECAPS_COLLECTION)
+    .doc(buildRecapDocumentId("monthly", month.key))
+    .get();
+  const data = snapshot.data();
+  const monthly = data ? parseStoredRecap(data) : null;
+  if (monthly?.variant === "active") {
+    return isEmailTypeEnabled("monthly_recap_active");
+  }
+  return monthly?.variant === "inactive" &&
+    isInactiveEmailDue("monthly", monthly.inactive) &&
+    isEmailTypeEnabled("monthly_recap_inactive");
+}
+
+/**
  * Builds and enqueues one stored recap's email.
  * @param {admin.firestore.Firestore} firestore - Admin Firestore instance
  * @param {ClosedLeaderboardPeriod} period - The closed window
@@ -2102,6 +2276,14 @@ async function sendStoredRecap(
       };
       await reference.update({inactive});
     }
+    if (!isInactiveEmailDue(recap.cadence, inactive)) {
+      summary.skippedGapCap += 1;
+      return;
+    }
+  }
+  if (await monthlyEmailGoesInstead(firestore, uid, period)) {
+    summary.skippedForMonthly += 1;
+    return;
   }
 
   const email = await fetchUserEmail(firestore, uid);
@@ -2124,6 +2306,7 @@ async function sendStoredRecap(
       {
         emailType: weekly ? "weekly_recap_inactive" : "monthly_recap_inactive",
         payload: buildInactiveRecapEmailPayload(
+          recap.cadence,
           recap.periodLabel,
           inactive ?? recap.inactive
         ),
@@ -2209,6 +2392,8 @@ export async function runRecapSend(
     queued: 0,
     recapCount: 0,
     recapsMissing: false,
+    skippedForMonthly: 0,
+    skippedGapCap: 0,
     skippedNeverClimbed: 0,
     skippedNoEmail: 0,
     suppressed: 0,
@@ -2447,6 +2632,8 @@ export const weeklyRecapEmails = onSchedule(
   {
     memory: "512MiB",
     schedule: "0 13 * * 1",
+    // On a Monday that is the 1st it reads which monthly types are enabled.
+    secrets: [transactionalEmailConfig],
     timeoutSeconds: 540,
     timeZone: "Etc/UTC",
   },

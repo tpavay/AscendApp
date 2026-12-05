@@ -1,0 +1,5 @@
+{
+  "ascend-f2e4f": "all",
+  "ascend-staging-fa7d5": "all",
+  "ascend-prod-9c8f2": ["drop_announcement"]
+}
