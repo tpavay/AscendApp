@@ -315,15 +315,28 @@ test("the pre-join rule drops history from every board it would have fed",
 
 test("editing a typed climb across the ceiling moves it on and off the board",
   () => {
+    // Ten minutes, under the length the sustained limit starts at.
     const typed = (steps: number) => makeWorkout({
       source: "manual",
       steps,
-      durationSeconds: 1800,
+      durationSeconds: 600,
     });
 
-    assert.ok(parseEligibleWorkout("w1", typed(220 * 30)));
-    assert.equal(parseEligibleWorkout("w1", typed(220 * 30 + 1)), null);
+    assert.ok(parseEligibleWorkout("w1", typed(220 * 10)));
+    assert.equal(parseEligibleWorkout("w1", typed(220 * 10 + 1)), null);
   });
+
+test("a long climb nobody measured is held to the sustained limit", () => {
+  const long = (source: string, steps: number, durationSeconds = 1200) =>
+    parseEligibleWorkout("w1", makeWorkout({source, steps, durationSeconds}));
+
+  assert.ok(long("manual", 160 * 20));
+  assert.equal(long("manual", 160 * 20 + 1), null);
+  assert.equal(long("apple_health", 160 * 20 + 1), null);
+  assert.equal(long("hevy", 160 * 20 + 1), null);
+  assert.ok(long("apple_health", 190 * 19, 1199), "under twenty minutes");
+  assert.ok(long("headphone_motion", 200 * 20), "measured by Ascend");
+});
 
 test("a typed climb the device calls eligible still has to pass the server",
   () => {
@@ -615,6 +628,72 @@ test("a forged standing is replaced by what the workouts actually show",
     assert.deepEqual(outcome.deleted, []);
     assert.ok(outcome.written.includes(forgedDocumentId));
     assert.equal(store.writes.get(forgedDocumentId)?.totalSteps, 3000);
+  });
+
+test("a session stored twice counts once on every open board", async () => {
+  const imported = (steps: number, startedAt: string) => makeWorkout({
+    source: "apple_health",
+    startedAt: new Date(startedAt),
+    durationSeconds: 3195,
+    steps,
+  });
+  const store = makeStore({
+    workouts: [
+      {id: "twin-a", data: imported(3173, "2026-08-01T06:00:00.000Z")},
+      {id: "twin-b", data: imported(3173, "2026-08-01T06:00:00.301Z")},
+    ],
+    existingRows: [],
+  });
+
+  const outcome = await reconcileLeaderboardStats(store, userId, NOW);
+
+  assert.equal(outcome.written.length, LEADERBOARD_TIME_FRAMES.length);
+  for (const written of store.writes.values()) {
+    assert.equal(written.totalSteps, 3173);
+    assert.equal(written.totalWorkouts, 1);
+  }
+});
+
+test("a record that does not count cannot displace the one that does",
+  async () => {
+    // The longer twin is a sustained 186 a minute. Judged before the pace
+    // limits it would win the session and then be left out, taking the honest
+    // record with it.
+    const imported = (steps: number, durationSeconds: number) => makeWorkout({
+      source: "apple_health",
+      durationSeconds,
+      steps,
+    });
+    const store = makeStore({
+      workouts: [
+        {id: "inflated", data: imported(7787, 2508)},
+        {id: "honest", data: imported(3200, 2400)},
+      ],
+      existingRows: [],
+    });
+
+    await reconcileLeaderboardStats(store, userId, NOW);
+
+    assert.ok(store.writes.size > 0);
+    for (const written of store.writes.values()) {
+      assert.equal(written.totalSteps, 3200);
+      assert.equal(written.totalWorkouts, 1);
+    }
+  });
+
+test("a climber with only sustained-limit climbs loses the open rows",
+  async () => {
+    const store = makeStore({
+      workouts: [{id: "w1", data: makeWorkout({
+        source: "apple_health", durationSeconds: 2700, steps: 7343,
+      })}],
+      existingRows: [storedRow(currentPeriod("weekly", NOW))],
+    });
+
+    const outcome = await reconcileLeaderboardStats(store, userId, NOW);
+
+    assert.deepEqual(outcome.written, []);
+    assert.equal(outcome.deleted.length, 1);
   });
 
 test("a standing with no workouts behind it is removed entirely", async () => {

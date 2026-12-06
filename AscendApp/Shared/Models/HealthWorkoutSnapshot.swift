@@ -13,15 +13,19 @@ struct HealthWorkoutSnapshot: Equatable, Sendable {
     /// the span it covers.
     let duration: TimeInterval
     /// The workout's steps, or nil when Health holds none: what the workout's own statistics summed
-    /// to, else the steps Health counted over the workout's window (`HealthWorkoutStepRule`).
+    /// to, else the steps Health counted while the workout ran (`HealthWorkoutStepRule`).
     let steps: Int?
+    /// The time the workout was running, its pauses cut out (`HealthWorkoutActiveTime`).
+    let activeSegments: [DateInterval]
+    /// Which read `steps` came from, or nil before the step rule has settled it.
+    let stepRead: HealthStepRead?
     let averageHeartRate: Int?
     let maxHeartRate: Int?
     let activeEnergyKilocalories: Int?
     let sourceName: String?
-    /// `HKWorkoutActivityType.rawValue`, and the bundle of the app that wrote the workout. Carried
-    /// only so a workout Ascend does not count can say what it was (`HealthWorkoutSkip`); never
-    /// stored and never shown.
+    /// `HKWorkoutActivityType.rawValue`, and the bundle of the app that wrote the workout. A
+    /// workout Ascend does not count is reported by both (`HealthWorkoutSkip`), and an imported
+    /// climb keeps which app wrote it (`HealthImportProvenance`). Never shown.
     let activityTypeRawValue: UInt?
     let sourceBundleIdentifier: String?
 
@@ -31,6 +35,8 @@ struct HealthWorkoutSnapshot: Equatable, Sendable {
         endDate: Date,
         duration: TimeInterval? = nil,
         steps: Int? = nil,
+        activeSegments: [DateInterval]? = nil,
+        stepRead: HealthStepRead? = nil,
         averageHeartRate: Int? = nil,
         maxHeartRate: Int? = nil,
         activeEnergyKilocalories: Int? = nil,
@@ -43,6 +49,9 @@ struct HealthWorkoutSnapshot: Equatable, Sendable {
         self.endDate = endDate
         self.duration = duration ?? endDate.timeIntervalSince(startDate)
         self.steps = steps
+        self.activeSegments = activeSegments
+            ?? (endDate > startDate ? [DateInterval(start: startDate, end: endDate)] : [])
+        self.stepRead = stepRead
         self.averageHeartRate = averageHeartRate
         self.maxHeartRate = maxHeartRate
         self.activeEnergyKilocalories = activeEnergyKilocalories
@@ -51,14 +60,16 @@ struct HealthWorkoutSnapshot: Equatable, Sendable {
         self.sourceBundleIdentifier = sourceBundleIdentifier
     }
 
-    /// The same workout with a different step count.
-    func withSteps(_ steps: Int?) -> HealthWorkoutSnapshot {
+    /// The same workout with a different step count, and the read it came from.
+    func withSteps(_ steps: Int?, read: HealthStepRead? = nil) -> HealthWorkoutSnapshot {
         HealthWorkoutSnapshot(
             uuid: uuid,
             startDate: startDate,
             endDate: endDate,
             duration: duration,
             steps: steps,
+            activeSegments: activeSegments,
+            stepRead: read,
             averageHeartRate: averageHeartRate,
             maxHeartRate: maxHeartRate,
             activeEnergyKilocalories: activeEnergyKilocalories,
@@ -79,6 +90,9 @@ struct HealthWorkoutSkip: Equatable, Sendable {
         case duration
         /// An Ascend live climb already covers its window. The live climb is the climb.
         case overlapsLiveClimb = "overlaps_live_climb"
+        /// Another climb already is this session: a second Health record of it, or one the
+        /// climber typed (`SessionDedupe`).
+        case duplicateSession = "duplicate_session"
     }
 
     let uuid: UUID

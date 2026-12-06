@@ -36,14 +36,25 @@ enum AppleHealthEntry: Equatable {
 ///
 /// ## Steps
 ///
-/// A workout's steps are its own, else the steps Health counted over its window, else unknown
+/// A workout's steps are its own, else the steps Health counted while it ran, else unknown
 /// (`HealthWorkoutStepRule`). Every read here goes through that rule before the workout is filed.
+///
+/// ## Climbs imported before the clipped read
+///
+/// Once per launch, after a pass, `HealthStepRecalculator` re-reads a bounded number of them and
+/// lowers the ones the corrected read proves too high.
 ///
 /// ## A live climb wins
 ///
 /// A workout whose window overlaps an Ascend live climb by a minute is not a second climb. It is
 /// filed as `overlapsLiveClimb` and that is the end of it: never imported, never merged into the
 /// live climb, and never put in front of the climber. The live climb is the climb.
+///
+/// ## One session, one climb
+///
+/// A workout that is a second record of a session - a twin another app saved, or one the climber
+/// already typed or imported (`SessionDedupe`) - is filed the same way. A climb already stored
+/// always stands; among workouts arriving together the ranking picks one.
 @MainActor
 @Observable
 final class AppleHealthImportService: AuthenticatedSessionWorker {
@@ -97,6 +108,8 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
     @ObservationIgnored private let currentUserID: @MainActor () -> String?
     @ObservationIgnored private let joinDate: @MainActor () -> Date?
     @ObservationIgnored private let applyCreated: @MainActor (ModelContext, [Workout]) throws -> Void
+    @ObservationIgnored private let applyRecalculated: HealthStepRecalculator.Apply
+    @ObservationIgnored private let recalculationIsDryRun: Bool
     @ObservationIgnored private let isUpdateRequired: @MainActor () -> Bool
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let observerCompletionBound: Duration
@@ -113,6 +126,9 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
     /// The climber whose climbs the authenticated bootstrap has restored from the cloud in this
     /// session, behind the account-ownership gate. Only then may a pass with no anchor run.
     @ObservationIgnored private var cloudRestoreConfirmedUserID: String?
+    @ObservationIgnored private var recalculationTask: Task<Void, Never>?
+    /// The climber the step recalculation has already run for since launch.
+    @ObservationIgnored private var recalculatedUserID: String?
 
     init(
         reader: any HealthWorkoutReading = HealthKitWorkoutReader.shared,
@@ -134,6 +150,14 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
                 changedWorkouts: workouts
             )
         },
+        applyRecalculated: @escaping HealthStepRecalculator.Apply = { context, updates, workouts in
+            try WorkoutMutationHandler.shared.workoutsDidChange(
+                modelContext: context,
+                mutation: WorkoutMutation(updated: updates),
+                changedWorkouts: workouts
+            )
+        },
+        recalculationIsDryRun: Bool = HealthStepRecalculator.isDryRunRequested,
         isUpdateRequired: @escaping @MainActor () -> Bool = { AppVersionGateState.shared.isUpdateRequired },
         now: @escaping @MainActor () -> Date = Date.init,
         observerCompletionBound: Duration = .seconds(25)
@@ -150,6 +174,8 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
         self.currentUserID = currentUserID
         self.joinDate = joinDate
         self.applyCreated = applyCreated
+        self.applyRecalculated = applyRecalculated
+        self.recalculationIsDryRun = recalculationIsDryRun
         self.isUpdateRequired = isUpdateRequired
         self.now = now
         self.observerCompletionBound = observerCompletionBound
@@ -188,6 +214,8 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
         cloudRestoreConfirmedUserID = nil
         passTask?.cancel()
         requestedImports.values.forEach { $0.cancel() }
+        recalculationTask?.cancel()
+        recalculatedUserID = nil
         rerunRequested = false
         isImportChoicePending = false
         stopObserving()
@@ -198,6 +226,7 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
 
     func drainInFlightWork() async {
         await passTask?.value
+        await recalculationTask?.value
         for task in Array(requestedImports.values) {
             _ = await task.value
         }
@@ -321,6 +350,7 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
         }
         passTask = task
         await task.value
+        startStepRecalculationIfDue()
         return true
     }
 
@@ -383,10 +413,8 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
         let ledger = HealthWorkoutLedger(modelContext: modelContext)
         var discovered: [String] = []
         do {
-            for snapshot in climbs {
-                if case .discovered(let record) = try file(snapshot, ledger: ledger) {
-                    discovered.append(record.workoutUUID)
-                }
+            for case .discovered(let record) in try file(climbs, ledger: ledger) {
+                discovered.append(record.workoutUUID)
             }
             try modelContext.save()
         } catch {
@@ -433,41 +461,62 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
         case discovered(HealthWorkoutRecord)
         /// A workout still waiting from an earlier pass.
         case alreadyWaiting(HealthWorkoutRecord)
-        /// Nothing to import: it already is a climb, or an Ascend live climb covers it.
+        /// Nothing to import: it already is a climb, or another climb is this session.
         case settled
     }
 
     /// The ledger half of discovery, shared by the pass and the history backfill so one workout is
-    /// recognised the same way whichever of them meets it first.
-    private func file(_ snapshot: HealthWorkoutSnapshot, ledger: HealthWorkoutLedger) throws -> Filing {
-        let uuid = snapshot.uuid.uuidString
-        if let existing = try ledger.record(forUUID: uuid) {
-            guard existing.state == .notImported else { return .settled }
-            existing.updateMeasurements(from: snapshot)
-            return .alreadyWaiting(existing)
-        }
+    /// recognised the same way whichever of them meets it first. The store is read once for the
+    /// whole batch.
+    private func file(_ snapshots: [HealthWorkoutSnapshot], ledger: HealthWorkoutLedger) throws -> [Filing] {
+        var records = try ledger.records(forUUIDs: snapshots.map(\.uuid.uuidString))
+        let neighbours = try ledger.neighbours(of: snapshots.map {
+            ($0.uuid.uuidString, $0.startDate, max($0.endDate, $0.startDate.addingTimeInterval($0.duration)))
+        })
+        let climbs = SessionDedupe.Index(neighbours.climbs)
 
-        let record = HealthWorkoutRecord(snapshot: snapshot, discoveredAt: now())
-        if let climb = try ledger.climb(withHealthKitUUID: uuid) {
-            // A climb restored from the cloud already carries this workout. Remember that, so the
-            // workout is not offered a second time.
-            record.state = .imported
-            record.importedWorkoutID = climb.id
-            record.resolvedAt = now()
-            ledger.modelContext.insert(record)
-            return .settled
-        }
-        if try ledger.overlappingLiveClimb(start: snapshot.startDate, end: snapshot.endDate) != nil {
-            // The live climb is the climb. Terminal: nothing imports, merges or asks about it.
-            record.state = .overlapsLiveClimb
-            record.resolvedAt = now()
-            ledger.modelContext.insert(record)
-            skipReporter.report(HealthWorkoutSkip(snapshot, reason: .overlapsLiveClimb))
-            return .settled
-        }
+        return snapshots.map { snapshot in
+            let uuid = snapshot.uuid.uuidString
+            if let existing = records[uuid] {
+                guard existing.state == .notImported else { return .settled }
+                existing.updateMeasurements(from: snapshot)
+                return .alreadyWaiting(existing)
+            }
 
-        ledger.modelContext.insert(record)
-        return .discovered(record)
+            let record = HealthWorkoutRecord(snapshot: snapshot, discoveredAt: now())
+            records[uuid] = record
+            ledger.modelContext.insert(record)
+            if let climbID = neighbours.climbIDsByHealthKitUUID[uuid] {
+                // A climb restored from the cloud already carries this workout. Remember that, so
+                // the workout is not offered a second time.
+                record.state = .imported
+                record.importedWorkoutID = climbID
+                record.resolvedAt = now()
+                return .settled
+            }
+            if neighbours.overlapsLiveClimb(start: snapshot.startDate, end: snapshot.endDate) {
+                // The live climb is the climb. Terminal: nothing imports, merges or asks about it.
+                settleAsRepeat(record, snapshot: snapshot, reason: .overlapsLiveClimb)
+                return .settled
+            }
+            if climbs.holdsSameSession(as: SessionDedupe.Session(snapshot: snapshot)) {
+                settleAsRepeat(record, snapshot: snapshot, reason: .duplicateSession)
+                return .settled
+            }
+            return .discovered(record)
+        }
+    }
+
+    /// Files a workout that is a session Ascend already holds. One terminal state for both reasons;
+    /// the reason is what the skip report keeps.
+    private func settleAsRepeat(
+        _ record: HealthWorkoutRecord,
+        snapshot: HealthWorkoutSnapshot,
+        reason: HealthWorkoutSkip.Reason
+    ) {
+        record.state = .overlapsLiveClimb
+        record.resolvedAt = now()
+        skipReporter.report(HealthWorkoutSkip(snapshot, reason: reason))
     }
 
     // MARK: - History
@@ -527,8 +576,8 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
         let ledger = HealthWorkoutLedger(modelContext: modelContext)
         var waiting: [HealthWorkoutRecord] = []
         do {
-            for snapshot in asked {
-                switch try file(snapshot, ledger: ledger) {
+            for filing in try file(asked, ledger: ledger) {
+                switch filing {
                 case .discovered(let record), .alreadyWaiting(let record):
                     waiting.append(record)
                 case .settled:
@@ -568,19 +617,64 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
         guard !Task.isCancelled, currentUserID() == userID else { return nil }
 
         let ledger = HealthWorkoutLedger(modelContext: modelContext)
-        let open = found.added.filter { snapshot in
-            guard snapshot.startDate < joinedAt else { return false }
-            let uuid = snapshot.uuid.uuidString
-            if let record = try? ledger.record(forUUID: uuid) { return record.state == .notImported }
-            return (try? ledger.climb(withHealthKitUUID: uuid)) == nil
+        let older = found.added.filter { $0.startDate < joinedAt }
+        guard let records = try? ledger.records(forUUIDs: older.map(\.uuid.uuidString)) else { return nil }
+        let open = older.filter { records[$0.uuid.uuidString].map { $0.state == .notImported } ?? true }
+        let resolved = await stepResolvedClimbs(in: open)
+        guard !Task.isCancelled, currentUserID() == userID,
+              let neighbours = try? ledger.neighbours(of: resolved.map {
+                  ($0.uuid.uuidString, $0.startDate, $0.endDate)
+              }) else {
+            return nil
         }
-        return await stepResolvedClimbs(in: open)
+        // Only what an import would actually add: not a workout that already is a climb, and one
+        // record of a session however many Health holds.
+        let unclaimed = resolved.filter { neighbours.climbIDsByHealthKitUUID[$0.uuid.uuidString] == nil }
+        let repeats = SessionDedupe.duplicates(
+            among: unclaimed.map(SessionDedupe.Session.init(snapshot:)),
+            alreadyHeld: neighbours.climbs
+        )
+        return unclaimed.filter { !repeats.contains($0.uuid.uuidString) }
     }
 
     /// Whether Integrations offers Import older workouts: Health connected for import, and the
     /// history backfill's own switch on.
     var offersOlderWorkouts: Bool {
         offeredImportConnectionState == .connected && featureFlags.isEnabled(.appleHealthHistoryImport)
+    }
+
+    // MARK: - Recalculating
+
+    /// The one-time re-read of climbs imported before the clipped step read, once per launch.
+    ///
+    /// Its own task, so no caller waiting on a pass waits on it. It needs the climbs restored from
+    /// the cloud first, like a first pass does, and has its own kill switch.
+    private func startStepRecalculationIfDue() {
+        guard canImport, let modelContext, let userID = currentUserID(),
+              cloudRestoreConfirmedUserID == userID, recalculatedUserID != userID,
+              RemoteFeatureGate.allows(
+                  .appleHealthStepRecalculation,
+                  path: "AppleHealthImportService.recalculate",
+                  store: featureFlags
+              ) else {
+            return
+        }
+        recalculatedUserID = userID
+        let recalculator = HealthStepRecalculator(
+            reader: reader,
+            settings: settings,
+            featureFlags: featureFlags,
+            joinDate: joinDate,
+            now: now,
+            apply: applyRecalculated,
+            isDryRun: recalculationIsDryRun
+        )
+        recalculationTask = Task { [weak self] in
+            await recalculator.run(modelContext: modelContext, userID: userID) {
+                self?.currentUserID() == userID && self?.localStoreBelongsToCurrentClimber == true
+            }
+            self?.refreshDerivedState()
+        }
     }
 
     // MARK: - Importing
@@ -617,61 +711,95 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
     }
 
     /// Every path that creates a climb from Health ends here, so the kill switch is read here.
+    ///
+    /// One Health read and one store read serve the whole batch, whatever its size.
     private func importRecords(_ records: [HealthWorkoutRecord], announcing announced: Set<String>) async -> ImportBatch {
+        let nothing = ImportBatch(recordUUIDs: [], workoutIDs: [])
         guard let modelContext, localStoreBelongsToCurrentClimber, RemoteFeatureGate.allows(
             .appleHealthImport,
             path: "AppleHealthImportService.import",
             store: featureFlags
         ) else {
-            return ImportBatch(recordUUIDs: [], workoutIDs: [])
+            return nothing
         }
         let ledger = HealthWorkoutLedger(modelContext: modelContext)
+        let owner = currentUserID()
+        let waiting = records.filter { $0.state == .notImported }
+        guard !waiting.isEmpty else { return nothing }
+
+        // The workout's statistics can land after the workout itself, so the numbers are read
+        // again at the moment they are about to become a climb. A workout Health no longer has
+        // keeps the numbers it was found with.
+        let read = (try? await reader.snapshots(for: waiting.compactMap { UUID(uuidString: $0.workoutUUID) })) ?? []
+        let resolved = await HealthWorkoutStepRule.resolve(read, using: reader)
+        let fresh = Dictionary(resolved.map { ($0.uuid.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        // The session can end during those reads. The workouts stay waiting, and nothing of this
+        // batch lands in a store that is about to be emptied or handed to the next climber.
+        guard !Task.isCancelled, currentUserID() == owner else {
+            modelContext.rollback()
+            return nothing
+        }
+        let pending = waiting.filter { $0.state == .notImported }
+        for record in pending {
+            if let snapshot = fresh[record.workoutUUID] { record.updateMeasurements(from: snapshot) }
+        }
+
+        let neighbours: HealthImportNeighbours
+        do {
+            neighbours = try ledger.neighbours(of: pending.map {
+                ($0.workoutUUID, $0.startDate, max($0.endDate, $0.startDate.addingTimeInterval($0.durationSeconds)))
+            })
+        } catch {
+            // Without knowing what is already there, nothing can safely be created.
+            modelContext.rollback()
+            AppDiagnosticsRecorder.shared.record(
+                "apple_health_import_store_read_failed",
+                level: .error,
+                details: ["error": String(describing: type(of: error))]
+            )
+            return nothing
+        }
+
+        var candidates: [HealthWorkoutRecord] = []
+        for record in pending {
+            if let climbID = neighbours.climbIDsByHealthKitUUID[record.workoutUUID] {
+                record.state = .imported
+                record.importedWorkoutID = climbID
+                record.resolvedAt = now()
+            } else if neighbours.overlapsLiveClimb(start: record.startDate, end: record.endDate) {
+                settleAsRepeat(
+                    record,
+                    snapshot: fresh[record.workoutUUID] ?? HealthWorkoutSnapshot(record: record),
+                    reason: .overlapsLiveClimb
+                )
+            } else if !neighbours.overlapsUnsavedLiveSession(start: record.startDate, end: record.endDate) {
+                // A session still running, or waiting to be recovered, will save the live climb
+                // that covers this workout. It waits until then, and the import after that files it.
+                candidates.append(record)
+            }
+        }
+        let repeats = SessionDedupe.duplicates(
+            among: candidates.map(SessionDedupe.Session.init(record:)),
+            alreadyHeld: neighbours.climbs
+        )
+
         var created: [(workout: Workout, announces: Bool)] = []
         var importedUUIDs: [String] = []
-        let owner = currentUserID()
-
-        for record in records where record.state == .notImported {
-            // The workout's statistics can land after the workout itself, so the numbers are read
-            // again at the moment they are about to become a climb. A workout Health no longer
-            // has keeps the numbers it was found with.
-            var fresh: HealthWorkoutSnapshot?
-            if let uuid = UUID(uuidString: record.workoutUUID),
-               let read = try? await reader.snapshot(for: uuid) {
-                let resolved = await HealthWorkoutStepRule.resolve(read, using: reader)
-                record.updateMeasurements(from: resolved)
-                fresh = resolved
-            }
-            // The session can end during that read. The workouts stay waiting, and nothing of this
-            // batch lands in a store that is about to be emptied or handed to the next climber.
-            guard !Task.isCancelled, currentUserID() == owner else {
-                modelContext.rollback()
-                return ImportBatch(recordUUIDs: [], workoutIDs: [])
-            }
-            guard record.state == .notImported else { continue }
-
-            if let climb = try? ledger.climb(withHealthKitUUID: record.workoutUUID) {
-                record.state = .imported
-                record.importedWorkoutID = climb.id
-                record.resolvedAt = now()
+        let accountCreatedAt = joinDate()
+        for record in candidates {
+            if repeats.contains(record.workoutUUID) {
+                settleAsRepeat(
+                    record,
+                    snapshot: fresh[record.workoutUUID] ?? HealthWorkoutSnapshot(record: record),
+                    reason: .duplicateSession
+                )
                 continue
             }
-            let overlappingLiveClimb = try? ledger.overlappingLiveClimb(start: record.startDate, end: record.endDate)
-            if overlappingLiveClimb != nil {
-                record.state = .overlapsLiveClimb
-                record.resolvedAt = now()
-                skipReporter.report(HealthWorkoutSkip(
-                    fresh ?? HealthWorkoutSnapshot(record: record),
-                    reason: .overlapsLiveClimb
-                ))
-                continue
-            }
-            // A session still running, or waiting to be recovered, will save the live climb that
-            // covers this workout. It waits until then, and the import after that files it.
-            if (try? ledger.overlapsUnsavedLiveSession(start: record.startDate, end: record.endDate)) != false {
-                continue
-            }
-
-            let workout = HealthImportedClimb.makeWorkout(from: record, accountCreatedAt: joinDate())
+            let workout = HealthImportedClimb.makeWorkout(
+                from: record,
+                fresh: fresh[record.workoutUUID],
+                accountCreatedAt: accountCreatedAt
+            )
             modelContext.insert(workout)
             let announces = announced.contains(record.workoutUUID)
             record.state = .imported

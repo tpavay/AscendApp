@@ -6,6 +6,49 @@ import Testing
 @MainActor
 struct LeaderboardServiceTests {
     @Test
+    func aSessionRecordedTwiceCountsOnceOnTheDevicesOwnTotals() throws {
+        let referenceDate = utcDate(year: 2026, month: 4, day: 10, hour: 12)
+        let userId = "user-1"
+        let service = LeaderboardService()
+        let modelContext = try makeModelContext()
+        service.configure(modelContext: modelContext)
+        let start = utcDate(year: 2026, month: 4, day: 8, hour: 7)
+        let first = makeWorkout(date: start, duration: 1_800, steps: 900, floors: 60, ownerUserId: userId)
+        first.source = .appleHealth
+        modelContext.insert(first)
+        try modelContext.save()
+        try service.rebuildCurrentStats(for: userId, workouts: [first], referenceDate: referenceDate)
+
+        let twin = makeWorkout(
+            date: start.addingTimeInterval(0.3), duration: 1_800, steps: 900, floors: 60, ownerUserId: userId
+        )
+        twin.source = .appleHealth
+        modelContext.insert(twin)
+        try modelContext.save()
+        _ = try service.applyMutationImpact(
+            LeaderboardMutationImpact.classify(.created([LeaderboardWorkoutSnapshot(workout: twin)])),
+            for: userId,
+            referenceDate: referenceDate
+        )
+        var weekly = try fetchStats(for: userId, in: modelContext)[.weekly]
+        #expect(weekly?.totalSteps == 900)
+        #expect(weekly?.totalWorkouts == 1)
+
+        // Taking the repeat away takes nothing from the totals: it was never in them.
+        let removed = LeaderboardWorkoutSnapshot(workout: twin)
+        modelContext.delete(twin)
+        try modelContext.save()
+        _ = try service.applyMutationImpact(
+            LeaderboardMutationImpact.classify(.deleted([removed])),
+            for: userId,
+            referenceDate: referenceDate
+        )
+        weekly = try fetchStats(for: userId, in: modelContext)[.weekly]
+        #expect(weekly?.totalSteps == 900)
+        #expect(weekly?.totalWorkouts == 1)
+    }
+
+    @Test
     func incrementalMutationsUpdateCurrentPeriodsAndZeroOutDeletes() throws {
         let referenceDate = utcDate(year: 2026, month: 4, day: 10, hour: 12)
         let userId = "user-1"

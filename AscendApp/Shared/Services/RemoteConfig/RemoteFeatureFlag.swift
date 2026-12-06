@@ -145,6 +145,11 @@ enum RemoteFeatureFlag: String, CaseIterable, Sendable {
     /// still gates every climb it creates.
     case appleHealthHistoryImport = "apple_health_history_import_enabled"
 
+    /// The one-time re-read of climbs imported before the clipped step read, which lowers the
+    /// stored count where the corrected read proves it too high (`HealthStepRecalculator`).
+    /// Rewrites rows on its own, so it is separable from the import beside it.
+    case appleHealthStepRecalculation = "apple_health_step_recalculation_enabled"
+
     /// Writing the answers a climber gave before signing in - birthday, gender, height, weight and
     /// city - to their profile right after sign-in, and the days-a-week target save and Health
     /// history import that follow that write. Off, the answers stay on the device exactly as given
@@ -242,6 +247,8 @@ enum RemoteFeatureFlag: String, CaseIterable, Sendable {
             return "Finds and imports Apple Health stair workouts as climbs; wakes for new ones."
         case .appleHealthHistoryImport:
             return "Imports the Apple Health stair workouts from before the climber joined, once, as off-board history."
+        case .appleHealthStepRecalculation:
+            return "Re-reads Health for earlier imports and lowers step counts the corrected read proves too high."
         case .onboardingAnswersProfileWrite:
             return "Writes the answers given before sign-in to the profile right after sign-in."
         case .weeklyTargetWrites:

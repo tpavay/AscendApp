@@ -19,14 +19,45 @@ Everything else in Health is somebody else's data and is never read.
 One rule, the same for one workout or three hundred (`HealthWorkoutStepRule`):
 
 1. The workout carries steps of its own (its `stepCount` statistic): those are the climb's steps.
-2. It carries none, or zero: one `HKStatisticsQuery` with `.cumulativeSum` over `stepCount`, from the workout's start to its end.
+2. It carries none, or zero: the steps Health counted while the workout ran (`HealthWorkoutReading.stepCount(over:)`).
    A sum above zero is the climb's steps.
-   `cumulativeSum` merges the sources that counted the same steps (a watch, the phone, a Garmin), so nothing is added twice.
-3. The window sums to zero too: the climb arrives without steps and the Add steps handling below applies.
+3. Health counted none there either: the climb arrives without steps and the Add steps handling below applies.
 
 Either number is the climb's number.
-No tilde, no "check this" marker, no extra state, and no field anywhere that says which of the two it was.
+No tilde, no "check this" marker, no extra state, and nothing a climber sees says which of the two it was.
 A climber who thinks the steps are off opens the climb and edits it, the same as a typed climb.
+
+### The window read
+
+"While the workout ran" is exact:
+
+- **Only the time inside the workout.**
+  Each running segment is read with a one-interval `HKStatisticsCollectionQueryDescriptor` (`HealthKitWindowSum`), which splits a sample that straddles an edge by its time inside the interval.
+  A plain statistics query over a date predicate does not: it sums the whole value of every sample touching the window, which is what Ascend read until 2026-12-05.
+  A two-hour step sample around a 45-minute workout counted in full, and so did walking to and from the machine.
+- **Pauses cut out** (`HealthWorkoutActiveTime`).
+  The segments come from the workout's pause, resume and motion-pause events, checked against `HKWorkout.duration`: events that would leave more than a minute less than the duration are ignored.
+- **Overlapping sources are merged by Health**, never added together (a watch and the phone in a pocket).
+- **A sample one app wrote twice counts once** (`HealthQuantitySample.deduplicatedTotal`).
+  Identical means the same source, start, end and value, and it is applied only when a single source wrote into the segment, because Health's merge of several cannot be rebuilt from raw samples.
+
+Calories read for a live climb's enrichment are clipped the same way.
+
+The fake reader cannot test HealthKit's own arithmetic.
+The shipping reader was run against a seeded Health database on a headless iOS 26.2 simulator, each case a 45-minute stair workout (2026-12-05):
+
+| Samples in Health | Whole-sample read | Clipped read |
+|---|---|---|
+| 3,600 steps, all inside the workout | 3,600 | 3,600 |
+| One 8,000-step sample over two hours around it | 8,000 | 3,000 |
+| 3,600 inside, and a second app's samples over the same minutes | 3,600 | 3,600 |
+| The same 3,600 written twice by one app | 7,200 | 3,600 |
+| 3,600 inside, and a second app's three-hour sample around it | 12,600 | 3,600 |
+| 3,600 inside, and a 500-step walk ending at the start and another beginning at the end | 4,100 | 3,600 |
+| 3,600 inside, and a ten-minute 1,000-step walk overlapping each edge by 12 seconds | 5,600 | 3,640 |
+| 15 of the 45 minutes paused, 1,500 steps walked in the pause | 3,900 | 2,400 |
+| One 9,000-step sample over 105 minutes around it | 9,000 | 3,857 |
+| 2,400 around a pause, written twice by one app | 4,800 | 2,400 |
 
 The rule runs on every read before the workout is filed, summarised or imported: the pass, the history backfill, the fresh read at import time, and the totals the history screens show.
 So the number a screen promises is the number that lands.
@@ -39,7 +70,7 @@ This is what the app did before import was removed, and the 1.3.0 rebuild had dr
 ## What gets passed over
 
 A stair workout a read sees and does not count is reported once as `apple_health_workout_skipped` (`AppleHealthImportAnalyticsEvent`), so the way other watches and apps label the machine shows up in real numbers.
-The event carries `reason` (`duration`, `overlaps_live_climb`), `activity_type` (the `HKWorkoutActivityType` raw value), `source_bundle_id` and `duration_bucket`, and nothing else: no date, no steps, no heart rate, no identifier.
+The event carries `reason` (`duration`, `overlaps_live_climb`, `duplicate_session`), `activity_type` (the `HKWorkoutActivityType` raw value), `source_bundle_id` and `duration_bucket`, and nothing else: no date, no steps, no heart rate, no identifier.
 An Apple Watch writes under `com.apple.health.<a UUID of that watch>`, which is reported as `com.apple.health`.
 `HealthWorkoutSkipReporter` sends one event per workout however many reads see it in a session.
 The privacy policy's Apple HealthKit section says what the event records in plain words, and `PrivacyInfo.xcprivacy` declares it under Health with the Analytics purpose; the App Store privacy answers are applied by hand.
@@ -57,7 +88,7 @@ Those numbers stop updating once the row is imported, so an imported row and the
 | `not_imported` | Waiting in Imports, or for auto-import to take it. |
 | `imported` | Became a climb. `importedWorkoutID` names it. |
 | `skipped` | Swiped away, or its climb was removed. Never imports again, in either mode. |
-| `overlaps_live_climb` | An Ascend live climb already covers the window by a minute or more. |
+| `overlaps_live_climb` | The workout is a session Ascend already holds: an Ascend live climb covers the window by a minute or more, or another climb is the same session (One session, one climb). The stored value keeps its first name. |
 
 `overlaps_live_climb` is terminal.
 If a Health workout covers a climb Ascend already recorded with headphones, the live climb is the climb: the workout is never imported, nothing of it is merged into the live climb, and the climber is never asked about it.
@@ -70,7 +101,7 @@ That is accepted: the climb is the climber's data and the ledger is bookkeeping.
 
 ## Settings and keys
 
-`AppleHealthImportSettings` keeps three values in UserDefaults, keyed by uid so a different climber on the same device starts clean: auto-import (default on), when Imports was last opened, and the HealthKit query anchor.
+`AppleHealthImportSettings` keeps its values in UserDefaults, keyed by uid so a different climber on the same device starts clean: auto-import (default on), a pending import choice, when Imports was last opened, the HealthKit query anchor, and how far the step recalculation has got.
 Account deletion empties the whole defaults domain.
 The ledger rows are user records, so `AccountDataOwnershipService` blocks an account switch over them the way it does over climbs.
 
@@ -105,6 +136,7 @@ Steps that fail the unsaveable test in `AppleHealthImportPolicy.importableSteps`
 
 Imported climbs go through `ClimbPacePolicy` and the join-date rule exactly like a typed climb.
 Up to 220 steps a minute ranks, 220 to 300 is saved and kept off leaderboards and the Best Efforts that feed them, and the server re-derives eligibility from `source`, `steps` and `durationSeconds` and never reads the device's verdict.
+A long one is held to a lower line on the boards alone (The sustained limit).
 A change to steps, time or date, edited here or restored from the cloud, re-runs the check, and nothing else does.
 There is no report button, no review queue, and no hold on a top placing.
 
@@ -121,6 +153,75 @@ A climb whose workout and window both hold no steps is unfinished, so unknown ne
 Importing never opens a sheet or a dialog.
 Removing an imported climb from its summary, the climbs list, or the quick edit marks the workout skipped for good.
 A workout deleted in Apple Health keeps its climb.
+
+## One session, one climb
+
+One session can arrive more than once: a watch and a gym app each save it, an app saves it twice, or the climber types a climb their watch also recorded.
+`SessionDedupe` decides, and `functions/src/sessionDedupe.ts` applies the same rule to the stored climbs when it derives the leaderboards; `SharedTestVectors/session-dedupe-vector.json` holds the two to the same answers.
+
+| Pair | Same session when |
+|---|---|
+| live and live | never |
+| live and imported | they overlap by a minute or more |
+| live and typed | the live climb covers half of the typed one |
+| imported and imported, imported and typed | they share half of the shorter, and at least a minute |
+| typed and typed | as above, with the same steps and the same length |
+
+A climb already stored always stands, so an import never replaces or merges a climb.
+Among records that arrive together, and among stored climbs on the server, the one kept is: live before imported before typed, then the one with steps, then the longer, then the fewer steps, then the smaller id.
+An import filed as a repeat is terminal and reported once with `reason` `duplicate_session`.
+The history screens count a session once, so the number on the button is the number that lands.
+
+Climbs already stored twice are not deleted.
+They stay in the climber's history, and the leaderboards count the session once: the server on every derivation, and the device's own totals the same way (`LeaderboardWorkoutSnapshot.countingOnce`).
+The server half ships with a Functions deploy and needs no app release.
+
+### Cost
+
+The rule sorts by start and compares a climb only with the few still running when it starts, and the import reads Health once and the store a handful of times for a whole batch.
+Measured on 2026-12-05 on an Apple silicon Mac, not on a climber's phone:
+
+- A bulk import of 2,400 Health workouts through the service, every session saved twice, produced 1,200 climbs in 0.62 s with one fresh Health read of the batch (`AppleHealthImportDedupeTests`, in-memory store and fake reader, iOS simulator, unoptimised build).
+  A pass with nothing new afterwards took 2 ms.
+- Real HealthKit on a headless simulator, 1,000 forty-five-minute windows over 58,000 samples, twelve reads at a time: 0.7 to 1.2 s with the clipped read against 0.3 to 0.5 s with the whole-sample read it replaces.
+  Only a workout with no steps of its own is read at all, and it is read at discovery and again at import.
+- The server sweep over one climber's rows (Node): 0.3 ms for 1,000, 0.4 ms for 2,400 and 1.3 ms for 10,000.
+  It adds no Firestore read.
+
+## The sustained limit
+
+A climb Ascend did not measure that runs twenty minutes or more and averages more than 160 steps a minute is saved and never counts on a leaderboard (`ClimbPacePolicy.isOverSustainedLimit`, `isOverSustainedLimit` in `leaderboardStats.ts`, held together by `SharedTestVectors/climb-pace-policy-vector.json`).
+It is silent: the climb keeps its stored verdict, its records and its screens, and no new copy says anything.
+The captain set it on 2026-12-05, reversing the 2026-11-06 one-ceiling decision for long unmeasured climbs only; 220 remains the outer limit and live climbs are untouched.
+
+## What an imported climb remembers
+
+`Workout.sourceMetadata` on an imported climb holds `HealthImportProvenance`: the bundle identifier and name of the app that wrote the workout, which read produced the steps (`workout`, `window`, `window_deduplicated`), and, after a recalculation, the count and floors it replaced.
+A watch or phone writes under its owner's device name, so no name is kept for `com.apple.health`.
+It exists to diagnose a count that looks wrong: no screen shows it, no board reads it and no analytics event carries it.
+It travels with the climb in the private cloud backup, which the privacy policy and `PrivacyInfo.xcprivacy` say.
+Apple's HealthKit rules ask for the use to be disclosed and bar sharing Health data with third parties for advertising or data mining; neither asks for a separate opt-in, so there is no setting.
+
+## Climbs imported before the clipped read
+
+`HealthStepRecalculator` re-reads Health once for each climb imported before the window read was clipped, and only ever lowers a count (`HealthStepRecalculationPolicy`).
+A climb is changed only when all of these hold:
+
+- It is an `apple_health` climb with steps, and its start and duration still match the workout's.
+- The workout carries no steps of its own, so the number came from the window.
+- The old whole-sample read still yields at least the stored number, and the stored number is one an import produced (it matches the ledger or that read), so a climber's own edit stands.
+- The corrected read is usable and lower by at least 50 steps and 5 per cent of the stored count.
+  Clipping splits an edge sample by time, which is an estimate, so a smaller difference proves nothing; the defects this repairs moved counts by 22 to 70 per cent.
+
+A workout Health no longer returns, an empty read, or Health holding less than the stored count was read from changes nothing and is asked again a day later, for 14 days.
+A failed read is asked again an hour later.
+The pass runs after the first pass of a launch that follows the cloud restore, asks about at most 50 climbs per launch, newest first, in its own task, and stops querying the store once nothing is left.
+A corrected climb keeps the old count (`HealthImportProvenance.recalculation`), is judged on pace again and goes through the ordinary edit path, so records rebuild, the backup is republished and the server re-derives the boards.
+Closed periods keep their standings (`openPeriodsOnly`); rewriting them is a production backfill nobody runs without the captain.
+
+Debug and Staging builds launched with `-ascendHealthStepRecalculationDryRun` log every decision under the `HealthStepRecalculation` category and write nothing.
+`apple_health_step_recalculation_enabled` is the kill switch, and its production publish is by hand.
+The recalculator, its policy and progress, and `wholeSampleStepCount` are removed by 2027-06-01.
 
 ## Auto-import and choosing
 
@@ -225,6 +326,7 @@ The two import rows show only while Health is connected for import (`offeredImpo
 
 `AscendAppTests/AppleHealthImportTestDoubles.swift` holds `FakeHealthWorkoutReader` (a Health database whose anchor is a count of what it has handed out), a recording notifier, an in-process climb remover, a fake authorization controller, and `AppleHealthImportHarness`, which wires a service to an in-memory store and a signed-in climber who joined 30 days before a fixed `now`.
 `AppleHealthImportServiceTests` covers mapping, dedupe, skip and remove, the badge rules, both modes, the kill switch and the observer completion handler.
+`SessionDedupeTests` holds the same-session rule to the shared vector, `AppleHealthImportDedupeTests` runs it through the service including a bulk import, `HealthStepRecalculationTests` covers every way the recalculation leaves a climb alone, and `HealthImportReadRuleTests` the running segments, twice-written samples and provenance.
 `HealthWorkoutStepRuleTests` covers the step rule on its own and through the pass, the import-time read and the backfill; `AppleHealthWorkoutSkipTests` the two activity types, the terminal overlap and the skip event; `HealthHistoryRangeTests` the range arithmetic; `AppleHealthIntegrationsEntryTests` the Integrations manage sheet's import rows and their gates; and `AppleHealthOlderWorkoutsTests` Import older workouts.
 `FakeHealthWorkoutReader.windowSteps` is what Health's step count holds for a window, keyed by the window's start.
 `HealthWorkoutRecordSchemaMigrationTests` proves the V6 to V7 stage against a real on-disk store.

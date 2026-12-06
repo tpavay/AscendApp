@@ -166,9 +166,10 @@ struct LoggedClimbSaveTests {
         service.configure(modelContext: context)
         let reference = Self.now
 
+        // Ten minutes long, so the sustained limit for long climbs plays no part.
         let workout = try #require(
             LoggedClimbService.makeWorkout(
-                input: input(steps: 6_600, seconds: 1_800, date: reference),
+                input: input(steps: 2_200, seconds: 600, date: reference),
                 details: LoggedClimbDetails(),
                 now: reference
             )
@@ -180,12 +181,12 @@ struct LoggedClimbSaveTests {
             referenceDate: reference
         )
         var weekly = try #require(try service.getLocalStats(for: Self.userId, timeFrame: .weekly))
-        #expect(weekly.totalSteps == 6_600)
+        #expect(weekly.totalSteps == 2_200)
 
         // Edit up past the ceiling: the snapshot before and after differ in whether they count.
         let before = LeaderboardWorkoutSnapshot(workout: workout)
-        workout.steps = 6_900
-        workout.floors = Workout.stepsToFloors(6_900)
+        workout.steps = 2_300
+        workout.floors = Workout.stepsToFloors(2_300)
         #expect(workout.refreshLeaderboardStatus())
         let after = LeaderboardWorkoutSnapshot(workout: workout)
         _ = try service.applyMutationImpact(
@@ -199,8 +200,8 @@ struct LoggedClimbSaveTests {
 
         // And back under it.
         let beforeFix = LeaderboardWorkoutSnapshot(workout: workout)
-        workout.steps = 5_400
-        workout.floors = Workout.stepsToFloors(5_400)
+        workout.steps = 1_800
+        workout.floors = Workout.stepsToFloors(1_800)
         #expect(workout.refreshLeaderboardStatus())
         _ = try service.applyMutationImpact(
             LeaderboardMutationImpact.classify(
@@ -210,7 +211,7 @@ struct LoggedClimbSaveTests {
             referenceDate: reference
         )
         weekly = try #require(try service.getLocalStats(for: Self.userId, timeFrame: .weekly))
-        #expect(weekly.totalSteps == 5_400)
+        #expect(weekly.totalSteps == 1_800)
         #expect(weekly.totalWorkouts == 1)
     }
 

@@ -1,0 +1,495 @@
+{
+  "description": "Which climbs are second records of one session. Swift SessionDedupe and functions/src/sessionDedupe.ts both read this.",
+  "cases": [
+    {
+      "name": "twin Health records of one session 0.3 seconds apart count once",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 3195,
+          "steps": 3173
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 0.301,
+          "durationSeconds": 3195.009,
+          "steps": 3173
+        }
+      ],
+      "duplicates": [
+        "A"
+      ]
+    },
+    {
+      "name": "identical records keep the smaller id",
+      "sessions": [
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": [
+        "B"
+      ]
+    },
+    {
+      "name": "a record nested inside a longer one is the same session",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 2700,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 600,
+          "durationSeconds": 1200,
+          "steps": 1400
+        }
+      ],
+      "duplicates": [
+        "B"
+      ]
+    },
+    {
+      "name": "under half of the shorter in common is two sessions",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 1200,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": []
+    },
+    {
+      "name": "exactly half of the shorter in common is one session",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 900,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": [
+        "B"
+      ]
+    },
+    {
+      "name": "forty seconds in common is two sessions",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 1760,
+          "durationSeconds": 100,
+          "steps": 150
+        }
+      ],
+      "duplicates": []
+    },
+    {
+      "name": "two blips under a minute are never one session",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 50,
+          "steps": 60
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 50,
+          "steps": 60
+        }
+      ],
+      "duplicates": []
+    },
+    {
+      "name": "back to back sessions both count",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 1800,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": []
+    },
+    {
+      "name": "a chain drops only the record that repeats a kept one",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 600,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "C",
+          "source": "apple_health",
+          "startSeconds": 1800,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": [
+        "B"
+      ]
+    },
+    {
+      "name": "a longer later record replaces the shorter one it covers",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 300,
+          "durationSeconds": 2400,
+          "steps": 3600
+        }
+      ],
+      "duplicates": [
+        "A"
+      ]
+    },
+    {
+      "name": "the same window keeps the smaller step count",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 2700,
+          "steps": 7343
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 2700,
+          "steps": 3600
+        }
+      ],
+      "duplicates": [
+        "A"
+      ]
+    },
+    {
+      "name": "a record with steps beats a twin without them",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 2700,
+          "steps": 0
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 2700,
+          "steps": 3600
+        }
+      ],
+      "duplicates": [
+        "A"
+      ]
+    },
+    {
+      "name": "a legacy Hevy row is an import",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "hevy",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 10,
+          "durationSeconds": 1800,
+          "steps": 3100
+        }
+      ],
+      "duplicates": [
+        "B"
+      ]
+    },
+    {
+      "name": "a live climb beats a longer import that shares a minute",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 3600,
+          "steps": 5000
+        },
+        {
+          "id": "L",
+          "source": "headphone_motion",
+          "startSeconds": 3540,
+          "durationSeconds": 600,
+          "steps": 900
+        }
+      ],
+      "duplicates": [
+        "A"
+      ]
+    },
+    {
+      "name": "two live climbs are never merged",
+      "sessions": [
+        {
+          "id": "L",
+          "source": "headphone_motion",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "M",
+          "source": "headphone_motion",
+          "startSeconds": 10,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": []
+    },
+    {
+      "name": "a typed session mostly after a live climb stopped still counts",
+      "sessions": [
+        {
+          "id": "L",
+          "source": "headphone_motion",
+          "startSeconds": 0,
+          "durationSeconds": 600,
+          "steps": 900
+        },
+        {
+          "id": "T",
+          "source": "manual",
+          "startSeconds": 0,
+          "durationSeconds": 3600,
+          "steps": 5000
+        }
+      ],
+      "duplicates": []
+    },
+    {
+      "name": "a typed copy of a live climb does not count",
+      "sessions": [
+        {
+          "id": "L",
+          "source": "headphone_motion",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "T",
+          "source": "manual",
+          "startSeconds": 60,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": [
+        "T"
+      ]
+    },
+    {
+      "name": "a typed copy of an imported session does not count even when longer",
+      "sessions": [
+        {
+          "id": "T",
+          "source": "manual",
+          "startSeconds": 0,
+          "durationSeconds": 2400,
+          "steps": 4000
+        },
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 60,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": [
+        "T"
+      ]
+    },
+    {
+      "name": "the same typed entry saved twice counts once",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "manual",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "manual",
+          "startSeconds": 20,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": [
+        "B"
+      ]
+    },
+    {
+      "name": "two different typed climbs that overlap both count",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "manual",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "manual",
+          "startSeconds": 20,
+          "durationSeconds": 1800,
+          "steps": 2800
+        }
+      ],
+      "duplicates": []
+    },
+    {
+      "name": "a record a live climb covers cannot displace another",
+      "sessions": [
+        {
+          "id": "L",
+          "source": "headphone_motion",
+          "startSeconds": 0,
+          "durationSeconds": 600,
+          "steps": 900
+        },
+        {
+          "id": "A",
+          "source": "apple_health",
+          "startSeconds": 300,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 900,
+          "durationSeconds": 1000,
+          "steps": 1500
+        }
+      ],
+      "duplicates": [
+        "A"
+      ]
+    },
+    {
+      "name": "a source outside competition is ignored",
+      "sessions": [
+        {
+          "id": "A",
+          "source": "garmin",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        },
+        {
+          "id": "B",
+          "source": "apple_health",
+          "startSeconds": 0,
+          "durationSeconds": 1800,
+          "steps": 3000
+        }
+      ],
+      "duplicates": []
+    }
+  ],
+  "bulk": {
+    "description": "Sessions spaced two hours apart, each saved twice 301 milliseconds apart.",
+    "sessions": 1000,
+    "spacingSeconds": 7200,
+    "durationSeconds": 1800,
+    "steps": 3000,
+    "twinOffsetSeconds": 0.301
+  }
+}

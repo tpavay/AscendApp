@@ -14,6 +14,8 @@ struct ClimbPacePolicyTests {
         let leaderboardCeilingStepsPerMinute: Double
         let absurdStepsPerMinute: Double
         let liveSensorCeilingStepsPerMinute: Double
+        let sustainedStepsPerMinute: Double
+        let sustainedMinimumDurationSeconds: Double
         let cases: [Case]
 
         struct Case: Decodable {
@@ -71,6 +73,35 @@ struct ClimbPacePolicyTests {
                     duration: testCase.durationSeconds
                 ).rawValue == testCase.deviceLeaderboardStatus,
                 "\(testCase.name): device status"
+            )
+        }
+    }
+
+    /// What the device adds into its own board totals is what the server will count, for every
+    /// climb Ascend did not measure - including the long ones over the sustained limit, which
+    /// keep their verdict and say nothing.
+    @Test
+    @MainActor
+    func theDevicesBoardTotalsAgreeWithTheServerOnEveryUnmeasuredCase() throws {
+        let vector = try Self.vector()
+        #expect(vector.sustainedStepsPerMinute == ClimbPacePolicy.sustainedStepsPerMinute)
+        #expect(vector.sustainedMinimumDurationSeconds == ClimbPacePolicy.sustainedMinimumDuration)
+
+        for testCase in vector.cases {
+            let source = try #require(WorkoutSource(rawValue: testCase.source), "\(testCase.name)")
+            guard source.climbOrigin != .live else { continue }
+            let workout = Workout(
+                name: testCase.name, date: Date(), duration: testCase.durationSeconds,
+                steps: testCase.steps, floors: Workout.stepsToFloors(testCase.steps), source: source
+            )
+            workout.leaderboardStatus = ClimbPacePolicy.leaderboardStatus(
+                origin: source.climbOrigin, steps: testCase.steps, duration: testCase.durationSeconds
+            )
+
+            #expect(
+                LeaderboardWorkoutSnapshot(workout: workout).countsTowardLeaderboards
+                    == testCase.serverCountsOnLeaderboards,
+                "\(testCase.name)"
             )
         }
     }

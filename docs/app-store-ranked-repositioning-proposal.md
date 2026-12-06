@@ -356,3 +356,10 @@ Firstmate applies App Store Connect changes by hand, and this list is what has t
 4. **Description and keywords.** Apply the description above, which now says a climb done without a session can be typed in or imported from Apple Health. The keyword set is unchanged. Do not add `import` or `log` as keywords: positioning is ranked first.
 5. **Screenshots and the preview video** that show the Climb sheet predate the ALREADY CLIMBED? row and should be retaken when screenshots are next refreshed (#390).
 6. **Support URL and Terms.** The website pages in this repository carry the new wording and deploy with the next hosting deploy.
+
+## App Privacy answers after the step read fix (2026-12-05)
+
+No answer in App Store Connect changes.
+An imported climb's private backup now also keeps the identifier and name of the app that wrote the Apple Health workout, which read produced its steps, and any count a one-time recalculation replaced (`docs/apple-health-import.md`, What an imported climb remembers).
+That is Health and Fitness data already declared as linked to the user, used for App Functionality, and not used for tracking.
+Apple's HealthKit rules ask for it to be disclosed, which the privacy policy does, and bar sharing it with third parties for advertising or data mining, which nothing does; neither asks for a separate opt-in.
