@@ -106,6 +106,8 @@ struct HeadphoneMotionSessionResult: Equatable, Sendable {
     /// `StepAccuracyRawCaptureRetentionPolicy`. `nil` only when the session produced no motion
     /// samples at all (e.g. a session that never started recording).
     let rawCapture: HeadphoneMotionRawCapture?
+    /// How the motion stream behaved. Nil only for a result the live service did not produce.
+    let diagnostics: HeadphoneMotionSessionDiagnostics?
 
     init(
         startedAt: Date,
@@ -116,7 +118,8 @@ struct HeadphoneMotionSessionResult: Equatable, Sendable {
         stopReason: HeadphoneMotionSessionStopReason,
         trackingIntegrity: HeadphoneMotionTrackingIntegrity = .verified,
         stepCorrections: [HeadphoneMotionStepCorrection] = [],
-        rawCapture: HeadphoneMotionRawCapture? = nil
+        rawCapture: HeadphoneMotionRawCapture? = nil,
+        diagnostics: HeadphoneMotionSessionDiagnostics? = nil
     ) {
         self.startedAt = startedAt
         self.endedAt = endedAt
@@ -127,6 +130,7 @@ struct HeadphoneMotionSessionResult: Equatable, Sendable {
         self.trackingIntegrity = trackingIntegrity
         self.stepCorrections = stepCorrections
         self.rawCapture = rawCapture
+        self.diagnostics = diagnostics
     }
 
     var hasRecordedSteps: Bool {
@@ -179,16 +183,26 @@ struct HeadphoneMotionWorkoutMetadata: Codable, Equatable, Sendable {
     /// headphones disconnected or switched mid-climb reports whatever was connected at the end,
     /// not what produced the motion samples.
     private(set) var headphoneRouteAtSave: HeadphoneAudioRouteSnapshot?
-    /// Apple's own signal (`CMHeadphoneMotionManager.isDeviceMotionAvailable`) for whether a
-    /// motion-capable headphone was connected when recording began, read via
-    /// `HeadphoneMotionReadinessService`.
+    /// Whether motion-capable headphones were delivering motion just before the countdown, as
+    /// `HeadphoneMotionPresenceProbe` saw it; nil for a session that never ran the probe.
+    ///
+    /// Climbs saved before December 2026 stored `CMHeadphoneMotionManager.isDeviceMotionAvailable`
+    /// here, which is device support and true on every iPhone, so on those climbs this field
+    /// carries no information - read `headphoneRouteAtStart` and `didHeadphoneMotionDataFlow`.
     let isMotionCapableHeadphoneConnectedAtStart: Bool?
-    /// The same signal read again at save time, for the same reason `headphoneRouteAtSave` is
-    /// captured alongside `headphoneRouteAtStart`.
+    /// Whether motion was still arriving when the climber stopped, for the same reason
+    /// `headphoneRouteAtSave` is captured alongside `headphoneRouteAtStart`. The same caveat applies
+    /// to climbs saved before December 2026.
     let isMotionCapableHeadphoneConnectedAtSave: Bool?
     /// Whether headphone motion samples actually arrived during the session - the strongest
     /// quality signal, since availability alone doesn't guarantee data flowed.
     let didHeadphoneMotionDataFlow: Bool?
+    /// How the motion stream behaved: Motion & Fitness, the pre-countdown probe, CoreMotion's
+    /// connect callbacks, stream errors and restarts, and the device. See
+    /// `HeadphoneMotionSessionDiagnostics`.
+    let motionDiagnostics: HeadphoneMotionSessionDiagnostics?
+    /// Why no motion arrived, when none did - `HeadphoneMotionAbsenceReason`, derived at save.
+    let noMotionReason: HeadphoneMotionAbsenceReason?
     /// Whether the classified family differs between start and save - a mid-climb disconnect or
     /// swap surfaced as its own signal, rather than left implicit in two separate fields a reader
     /// has to compare by hand. Computed, not stored: it can never drift out of sync with the two
@@ -238,7 +252,8 @@ struct HeadphoneMotionWorkoutMetadata: Codable, Equatable, Sendable {
         headphoneRouteAtSave: HeadphoneAudioRouteSnapshot? = nil,
         isMotionCapableHeadphoneConnectedAtStart: Bool? = nil,
         isMotionCapableHeadphoneConnectedAtSave: Bool? = nil,
-        didHeadphoneMotionDataFlow: Bool? = nil
+        didHeadphoneMotionDataFlow: Bool? = nil,
+        motionDiagnostics: HeadphoneMotionSessionDiagnostics? = nil
     ) {
         self.source = HeadphoneMotionWorkoutMetadata.headphoneMotionSource
         self.algorithmVersion = HeadphoneMotionStepDetector.algorithmVersion
@@ -270,6 +285,13 @@ struct HeadphoneMotionWorkoutMetadata: Codable, Equatable, Sendable {
         self.isMotionCapableHeadphoneConnectedAtStart = isMotionCapableHeadphoneConnectedAtStart
         self.isMotionCapableHeadphoneConnectedAtSave = isMotionCapableHeadphoneConnectedAtSave
         self.didHeadphoneMotionDataFlow = didHeadphoneMotionDataFlow
+        self.motionDiagnostics = motionDiagnostics
+        self.noMotionReason = motionDiagnostics == nil ? nil : HeadphoneMotionAbsenceReason.classify(
+            sampleCount: sampleCount,
+            diagnostics: motionDiagnostics,
+            routeAtStart: headphoneRouteAtStart,
+            routeAtSave: headphoneRouteAtSave
+        )
         self.machineReportedSteps = nil
         self.stepDiscrepancyAbs = nil
         self.stepDiscrepancyPercent = nil

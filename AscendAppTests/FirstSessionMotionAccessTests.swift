@@ -48,7 +48,7 @@ struct FirstSessionMotionAccessTests {
         #expect(manager.startDeviceMotionCallCount == 1)
         #expect(!manager.isDeviceMotionActive, "the alert-raising stream stops once answered")
         #expect(
-            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .ready) == .ready
+            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion) == .ready
         )
     }
 
@@ -67,7 +67,7 @@ struct FirstSessionMotionAccessTests {
         #expect(access == .denied)
         #expect(!manager.isDeviceMotionActive)
         #expect(
-            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .ready) == .motionAccessBlocked
+            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion) == .motionAccessBlocked
         )
     }
 
@@ -105,7 +105,7 @@ struct FirstSessionMotionAccessTests {
         #expect(access == .notDetermined)
         #expect(polls == Int(HeadphoneMotionAccessGate.unpromptedGrace / HeadphoneMotionAccessGate.pollInterval))
         #expect(
-            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .ready) == .ready
+            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion) == .ready
         )
     }
 
@@ -123,20 +123,20 @@ struct FirstSessionMotionAccessTests {
     }
 
     @Test(
-        "Motion & Fitness outranks headphones, and a flow that skips the headphone check only needs access",
+        "Motion & Fitness outranks headphones, and an unprobed start only needs access",
         arguments: [
-            (HeadphoneMotionAuthorizationState.denied, HeadphoneMotionReadiness?.some(.ready), HeadphoneSessionStartRequirement.motionAccessBlocked),
-            (.restricted, .some(.unavailable), .motionAccessBlocked),
-            (.authorized, .some(.unavailable), .headphonesRequired),
-            (.notDetermined, .some(.unavailable), .headphonesRequired),
-            (.authorized, .some(.ready), .ready),
+            (HeadphoneMotionAuthorizationState.denied, HeadphoneMotionPresence?.some(.receivingMotion), HeadphoneSessionStartRequirement.motionAccessBlocked),
+            (.restricted, .some(.noMotion), .motionAccessBlocked),
+            (.authorized, .some(.noMotion), .headphonesRequired),
+            (.notDetermined, .some(.noMotion), .headphonesRequired),
+            (.authorized, .some(.receivingMotion), .ready),
             (.authorized, nil, .ready),
             (.denied, nil, .motionAccessBlocked)
         ]
     )
     func startRequirement(
         access: HeadphoneMotionAuthorizationState,
-        headphones: HeadphoneMotionReadiness?,
+        headphones: HeadphoneMotionPresence?,
         expected: HeadphoneSessionStartRequirement
     ) {
         #expect(HeadphoneSessionStartRequirement(motionAccess: access, headphones: headphones) == expected)

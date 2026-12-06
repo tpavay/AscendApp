@@ -1820,7 +1820,7 @@ struct ClimbDetailView: View {
     }
 
     private func handlePrimaryAction() {
-        let canStart = headphoneMotionService.readiness.canStartLiveClimb
+        let canStart = headphoneMotionService.readiness.isSupportedOnThisDevice
         TelemetryManager.shared.track(
             LiveClimbAnalyticsEvent.detailStartTapped(
                 climb: viewModel.climb,
@@ -1830,7 +1830,7 @@ struct ClimbDetailView: View {
             )
         )
 
-        guard headphoneMotionService.readiness.canStartLiveClimb else {
+        guard headphoneMotionService.readiness.isSupportedOnThisDevice else {
             TelemetryManager.shared.track(
                 LiveClimbAnalyticsEvent.detailStartBlocked(
                     climb: viewModel.climb,

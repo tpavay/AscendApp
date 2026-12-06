@@ -25,6 +25,7 @@ const CORE_MOTION_SOURCE_PATHS = [
   "AscendApp/Features/Climbs/Services/HeadphoneMotionReadinessService.swift",
   "AscendApp/Shared/Services/HeadphoneMotion/HeadphoneMotionAccessGate.swift",
   "AscendApp/Shared/Services/HeadphoneMotion/HeadphoneMotionManaging.swift",
+  "AscendApp/Shared/Services/HeadphoneMotion/HeadphoneMotionPresenceProbe.swift",
   "AscendApp/Shared/Services/HeadphoneMotion/HeadphoneMotionSample.swift",
   "AscendApp/Shared/Services/HeadphoneMotion/HeadphoneMotionSessionService.swift",
   "AscendApp/Shared/Services/HeadphoneSession/PhoneStepEstimator.swift"

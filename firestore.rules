@@ -1374,7 +1374,8 @@ service cloud.firestore {
           "endedAt",
           "outcome",
           "climbId",
-          "appVersion"
+          "appVersion",
+          "motionSampleCount"
         ]) &&
         request.resource.data.keys().hasAll([
           "schemaVersion",
@@ -1408,7 +1409,12 @@ service cloud.firestore {
             request.resource.data.climbId.size() <= 128)) &&
         (request.resource.data.get("appVersion", null) == null ||
           (request.resource.data.appVersion is string &&
-            request.resource.data.appVersion.size() <= 32));
+            request.resource.data.appVersion.size() <= 32)) &&
+        // Optional, from the build that added it: 50 Hz over the five-day duration cap fits.
+        (request.resource.data.get("motionSampleCount", null) == null ||
+          (request.resource.data.motionSampleCount is int &&
+            request.resource.data.motionSampleCount >= 0 &&
+            request.resource.data.motionSampleCount <= 50000000));
     }
 
     function isValidAthleteLookDocument() {

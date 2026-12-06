@@ -157,6 +157,20 @@ test('a heartbeat the server flagged stalled can be ended straight from recovery
   }), { merge: true }));
 });
 
+test('a heartbeat may carry how many motion samples arrived, and an older build may leave it out', async () => {
+  const owner = testEnv.authenticatedContext(ownerId);
+
+  // A session that counted nothing is usually discarded and leaves no workout behind, so this
+  // count is what tells "no motion ever arrived" from "motion arrived, no steps were detected".
+  await assertSucceeds(setDoc(heartbeatRef(owner), heartbeat({ motionSampleCount: 0 })));
+  await assertSucceeds(setDoc(heartbeatRef(owner), heartbeat({ motionSampleCount: 3_100 }), { merge: true }));
+  await assertSucceeds(setDoc(heartbeatRef(owner, ownerId, 'older-build'), heartbeat({ sessionID: 'older-build' })));
+  await assertFails(setDoc(heartbeatRef(owner), heartbeat({ motionSampleCount: -1 })));
+  await assertFails(setDoc(heartbeatRef(owner), heartbeat({ motionSampleCount: 12.5 })));
+  await assertFails(setDoc(heartbeatRef(owner), heartbeat({ motionSampleCount: '3100' })));
+  await assertFails(setDoc(heartbeatRef(owner), heartbeat({ motionSampleCount: 50_000_001 })));
+});
+
 test('a stranger can neither read nor write another climber heartbeat', async () => {
   const owner = testEnv.authenticatedContext(ownerId);
   await assertSucceeds(setDoc(heartbeatRef(owner), heartbeat()));

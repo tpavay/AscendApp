@@ -13,6 +13,7 @@ final class FakeHeadphoneMotionManager: HeadphoneMotionManaging, @unchecked Send
     private var _startDeviceMotionCallCount = 0
     private var _stopDeviceMotionCallCount = 0
     private var handler: CMHeadphoneMotionManager.DeviceMotionHandler?
+    private var queue: OperationQueue?
 
     weak var delegate: (any CMHeadphoneMotionManagerDelegate)?
     let isDeviceMotionAvailable = true
@@ -41,6 +42,7 @@ final class FakeHeadphoneMotionManager: HeadphoneMotionManaging, @unchecked Send
             _isDeviceMotionActive = true
             _startDeviceMotionCallCount += 1
             self.handler = handler
+            self.queue = queue
         }
     }
 
@@ -64,6 +66,41 @@ final class FakeHeadphoneMotionManager: HeadphoneMotionManaging, @unchecked Send
         let handler = lock.withLock { self.handler }
         handler?(nil, NSError(domain: CMErrorDomain, code: Int(error.rawValue)))
     }
+
+    /// Delivers one motion sample, as connected headphones do: on the queue the stream was
+    /// started with, like CoreMotion. Returns once the handler has run.
+    func deliverMotion() {
+        let (storedHandler, queue) = lock.withLock { (self.handler, self.queue) }
+        guard let storedHandler, let queue else { return }
+        // CoreMotion's handler type is not `Sendable`, yet CoreMotion itself calls it on this queue.
+        nonisolated(unsafe) let handler = storedHandler
+        queue.addOperations([BlockOperation { handler(FakeDeviceMotion(), nil) }], waitUntilFinished: true)
+    }
+
+    /// Reports headphones connecting or disconnecting the way CoreMotion's delegate does.
+    func reportConnection(_ connected: Bool) {
+        let manager = CMHeadphoneMotionManager()
+        if connected {
+            delegate?.headphoneMotionManagerDidConnect?(manager)
+        } else {
+            delegate?.headphoneMotionManagerDidDisconnect?(manager)
+        }
+    }
+}
+
+/// A still head. A bare `CMDeviceMotion()` has no backing sample and crashes on its first read, so
+/// every property the session reads is answered here.
+final class FakeDeviceMotion: CMDeviceMotion, @unchecked Sendable {
+    override var userAcceleration: CMAcceleration { CMAcceleration(x: 0, y: 0, z: 0) }
+    override var rotationRate: CMRotationRate { CMRotationRate(x: 0, y: 0, z: 0) }
+    override var gravity: CMAcceleration { CMAcceleration(x: 0, y: -1, z: 0) }
+    override var attitude: CMAttitude { FakeAttitude() }
+}
+
+final class FakeAttitude: CMAttitude, @unchecked Sendable {
+    override var pitch: Double { 0 }
+    override var roll: Double { 0 }
+    override var yaw: Double { 0 }
 }
 
 /// A thread-safe, settable Motion & Fitness answer.

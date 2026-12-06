@@ -2,12 +2,17 @@ import CoreMotion
 import Foundation
 import Observation
 
+/// Whether this device can run headphone motion at all.
+///
+/// It says nothing about whether headphones are connected: `CMHeadphoneMotionManager`'s
+/// `isDeviceMotionAvailable` is true on every iPhone, headphones or not. Whether a pair is actually
+/// connected is answered before each countdown by `HeadphoneMotionPresenceProbe`.
 enum HeadphoneMotionReadiness: Equatable {
-    case ready
-    case unavailable
+    case supported
+    case unsupported
 
-    var canStartLiveClimb: Bool {
-        self == .ready
+    var isSupportedOnThisDevice: Bool {
+        self == .supported
     }
 }
 
@@ -18,13 +23,13 @@ final class HeadphoneMotionReadinessService {
 
     private let motionManager = CMHeadphoneMotionManager()
 
-    private(set) var readiness: HeadphoneMotionReadiness = .unavailable
+    private(set) var readiness: HeadphoneMotionReadiness = .unsupported
 
     private init() {
         refresh()
     }
 
     func refresh() {
-        readiness = motionManager.isDeviceMotionAvailable ? .ready : .unavailable
+        readiness = motionManager.isDeviceMotionAvailable ? .supported : .unsupported
     }
 }
