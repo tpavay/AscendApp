@@ -273,6 +273,7 @@ import {
 import {
   dailyEmailDayKey,
   dailyEmailRuleFor,
+  releaseDailyEmailDay,
   reserveDailyEmailDay,
 } from "./email/dailyEmailCap";
 import {firstLocalHourAtOrAfter} from "./email/localSendTime";
@@ -282,6 +283,10 @@ import {
   transactionalEmailConfig,
 } from "./email/config";
 import {keepNewestRow} from "./leaderboardResults";
+import {
+  isLifecycleEmailAllowed,
+  readCommunicationPreferences,
+} from "./email/preferences";
 import {
   buildEmailJobId,
   enqueueLifecycleEmailIfAllowed,
@@ -2367,8 +2372,8 @@ function recapEmailType(
  * not told they were missed, and one whose climb synced late gets the real
  * gap written back first; "We missed you" stops at its last gap; a weekly
  * gives way to the monthly sent the same morning; and there must be an
- * address to send to. Returns null, after counting why, when the email does
- * not go.
+ * address to send to and the climber's consent. Returns null, after
+ * counting why, when the email does not go.
  * @param {admin.firestore.Firestore} firestore - Admin Firestore instance
  * @param {ClosedLeaderboardPeriod} period - The closed window
  * @param {admin.firestore.DocumentReference} reference - The recap document
@@ -2424,6 +2429,10 @@ async function resolveRecapEmail(
   const email = await fetchUserEmail(firestore, uid);
   if (!email) {
     summary.skippedNoEmail += 1;
+    return null;
+  }
+  if (!isLifecycleEmailAllowed(await readCommunicationPreferences(uid))) {
+    summary.suppressed += 1;
     return null;
   }
 
@@ -2490,17 +2499,10 @@ async function sendStoredRecap(
   summary.timeZoneSources[source] += 1;
   const sendAt = recapEmailSendAt(period, timeZone);
   const timing = recapSendTiming(sendAt, now);
-  if (timing === "missed") {
-    summary.missedSendWindow += 1;
-    logger.warn("recapEmails.sendWindowMissed", {
-      cadence: recap.cadence,
-      periodKey: recap.periodKey,
-      sendAt: sendAt.toISOString(),
-      uid,
-    });
-    return;
-  }
+  const day = {dayKey: dailyEmailDayKey(sendAt, timeZone), dedupeKey, uid};
 
+  // A recap that is not going out holds no climber's day, and only one that
+  // would have gone out can have missed its window.
   const resolved = await resolveRecapEmail(
     firestore,
     period,
@@ -2511,6 +2513,18 @@ async function sendStoredRecap(
     now
   );
   if (!resolved) {
+    await releaseDailyEmailDay(firestore, day);
+    return;
+  }
+  if (timing === "missed") {
+    summary.missedSendWindow += 1;
+    logger.warn("recapEmails.sendWindowMissed", {
+      cadence: recap.cadence,
+      periodKey: recap.periodKey,
+      sendAt: sendAt.toISOString(),
+      uid,
+    });
+    await releaseDailyEmailDay(firestore, day);
     return;
   }
 
@@ -2519,12 +2533,10 @@ async function sendStoredRecap(
   const rule = dailyEmailRuleFor(resolved.content.emailType);
   if (rule && isEmailTypeEnabled(resolved.content.emailType)) {
     await reserveDailyEmailDay(firestore, {
-      dayKey: dailyEmailDayKey(sendAt, timeZone),
-      dedupeKey,
+      ...day,
       emailType: resolved.content.emailType,
       priority: rule.priority,
       timeZone,
-      uid,
     });
   }
 
@@ -2542,6 +2554,9 @@ async function sendStoredRecap(
     uid,
   });
   recordOutcome(summary, outcome);
+  if (outcome !== "queued" && outcome !== "already_queued") {
+    await releaseDailyEmailDay(firestore, day);
+  }
 }
 
 /**
@@ -2620,6 +2635,9 @@ export async function runRecapSend(
   }
 
   const firestore = admin.firestore();
+  // A climb that synced after the 00:30 UTC compose must reach the recap
+  // before its climber's own 9:00, and every UTC hour is 9:00 somewhere, so
+  // the recompose runs hourly across the whole send span.
   if (now.getUTCMinutes() < RECAP_COMPOSE_AT_SEND_MINUTES) {
     try {
       const composed = await compose(cadence, now, cohortScanBound);

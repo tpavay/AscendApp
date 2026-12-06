@@ -1641,6 +1641,76 @@ test(
   }
 );
 
+/**
+ * Takes away what a recap email needs after the recap is stored: the
+ * address, or the climber's consent.
+ * @param {string} uid - Climber
+ * @param {"address" | "consent"} what - What to take away
+ * @return {Promise<void>}
+ */
+async function stopRecapEmail(
+  uid: string,
+  what: "address" | "consent"
+): Promise<void> {
+  if (what === "address") {
+    await db.collection("users").doc(uid).update({
+      email: admin.firestore.FieldValue.delete(),
+    });
+  } else {
+    await db.doc(`users/${uid}/communication_preferences/current`).update({
+      lifecycleEmailsEnabled: false,
+    });
+  }
+}
+
+test(
+  "a recap that was never going to be emailed is not a missed send",
+  async () => {
+    await seedLocalClimber("no-address", {appTimeZone: "Europe/London"});
+    await seedLocalClimber("opted-out", {appTimeZone: "Europe/London"});
+    await runRecapCompose("weekly", composeNow);
+    await stopRecapEmail("no-address", "address");
+    await stopRecapEmail("opted-out", "consent");
+
+    // 21:00 in London, past both climbers' window.
+    const send = await runRecapSend("weekly", new Date("2026-09-28T20:00:00Z"));
+
+    assert.equal(send.missedSendWindow, 0);
+    assert.equal(send.skippedNoEmail, 1);
+    assert.equal(send.suppressed, 1);
+    assert.equal(send.queued, 0);
+  }
+);
+
+test(
+  "a reserved morning is given back when the recap turns out not to go",
+  async () => {
+    await seedLocalClimber("lost-address", {appTimeZone: "America/Chicago"});
+    await seedLocalClimber("opted-out-late", {appTimeZone: "America/Chicago"});
+    await runRecapCompose("weekly", composeNow);
+    const uids = ["lost-address", "opted-out-late"];
+
+    const early = await runRecapSend("weekly", new Date("2026-09-28T01:00:00Z"));
+    assert.equal(early.notYetDue, 2);
+    for (const uid of uids) {
+      const day = await db.doc(`users/${uid}/email_days/2026-09-28`).get();
+      assert.equal(day.get("state"), "reserved", uid);
+    }
+
+    await stopRecapEmail("lost-address", "address");
+    await stopRecapEmail("opted-out-late", "consent");
+    // 9:00 in Chicago (CDT).
+    const due = await runRecapSend("weekly", new Date("2026-09-28T14:00:00Z"));
+
+    assert.equal(due.queued, 0);
+    for (const uid of uids) {
+      const day = await db.doc(`users/${uid}/email_days/2026-09-28`).get();
+      assert.equal(day.exists, false, `${uid}'s day is free again`);
+      assert.equal(await weeklyJobExists(uid), false, uid);
+    }
+  }
+);
+
 test("a sweep outside the week's send span reads and sends nothing",
   async () => {
     await seedLocalClimber("quiet");
