@@ -220,7 +220,7 @@ A corrected climb keeps the old count (`HealthImportProvenance.recalculation`), 
 Closed periods keep their standings (`openPeriodsOnly`); rewriting them is a production backfill nobody runs without the captain.
 
 Debug and Staging builds launched with `-ascendHealthStepRecalculationDryRun` log every decision under the `HealthStepRecalculation` category and write nothing.
-`apple_health_step_recalculation_enabled` is the kill switch, and its production publish is by hand.
+`apple_health_step_recalculation_enabled` is a rollout that ships off, so no build changes a stored count anywhere until it is turned on, and turning it on in production is the captain's approval of the backfill.
 The recalculator, its policy and progress, and `wholeSampleStepCount` are removed by 2027-06-01.
 
 ## Auto-import and choosing

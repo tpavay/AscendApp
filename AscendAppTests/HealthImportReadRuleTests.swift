@@ -155,7 +155,7 @@ struct HealthImportReadRuleTests {
 
     @Test @MainActor
     func anImportedClimbRemembersWhoWroteItAndWhichReadCountedIt() async throws {
-        let harness = try AppleHealthImportHarness()
+        let harness = try AppleHealthImportHarness(featureFlags: .stepRecalculationRolledOut())
         let own = harness.addWorkout(daysAgo: 3, steps: 2_000, sourceBundleIdentifier: "com.example.gym")
         let windowed = harness.addWorkout(daysAgo: 2, steps: nil, windowSteps: 2_400)
         let doubled = harness.addWorkout(daysAgo: 1, steps: nil, windowSteps: 2_600)

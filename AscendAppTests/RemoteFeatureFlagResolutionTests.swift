@@ -24,7 +24,11 @@ struct RemoteFeatureFlagResolutionTests {
     func theRolloutsShipOffAndAreNotReportedAsDisabledSwitches() {
         let snapshot = RemoteFeatureFlagSnapshot.shippedDefaults
 
-        #expect(RemoteFeatureFlag.allCases.filter(\.isRollout) == [.gearDropPush, .freeWeekAfterDecline])
+        #expect(
+            RemoteFeatureFlag.allCases.filter(\.isRollout)
+                == [.gearDropPush, .freeWeekAfterDecline, .appleHealthStepRecalculation]
+        )
+        #expect(snapshot.isEnabled(.appleHealthStepRecalculation) == false)
         #expect(snapshot.isEnabled(.freeWeekAfterDecline) == false)
         #expect(snapshot.source(of: .freeWeekAfterDecline) == .shippedDefault)
         #expect(snapshot.isEnabled(.gearDropPush) == false)

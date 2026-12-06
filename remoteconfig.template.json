@@ -226,10 +226,10 @@
     },
     "apple_health_step_recalculation_enabled": {
       "defaultValue": {
-        "value": "true"
+        "value": "false"
       },
       "valueType": "BOOLEAN",
-      "description": "Kill switch. Off stops the one-time re-read of climbs imported from Apple Health before the clipped step read; every stored count stays as it is and the pass resumes when the switch is on."
+      "description": "Rollout switch, ships off. On starts the one-time re-read of climbs imported from Apple Health before the clipped step read, lowering counts it proves too high. Off changes no stored count. Turn on only with the captain's approval."
     },
     "lifecycle_email_paywall_abandoned_enabled": {
       "defaultValue": {

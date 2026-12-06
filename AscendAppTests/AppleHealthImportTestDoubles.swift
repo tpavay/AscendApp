@@ -343,3 +343,12 @@ final class AppleHealthImportHarness {
         try context.fetch(FetchDescriptor<Workout>())
     }
 }
+
+extension RemoteFeatureFlagStore {
+    /// The step recalculation is a rollout that ships off, so a test of the pass turns it on.
+    static func stepRecalculationRolledOut() -> RemoteFeatureFlagStore {
+        RemoteFeatureFlagStore(
+            snapshot: .resolving(remoteValues: [RemoteFeatureFlag.appleHealthStepRecalculation.key: true])
+        )
+    }
+}

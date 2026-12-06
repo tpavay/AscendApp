@@ -147,7 +147,9 @@ enum RemoteFeatureFlag: String, CaseIterable, Sendable {
 
     /// The one-time re-read of climbs imported before the clipped step read, which lowers the
     /// stored count where the corrected read proves it too high (`HealthStepRecalculator`).
-    /// Rewrites rows on its own, so it is separable from the import beside it.
+    /// Rewrites climbers' rows on its own, so it is a rollout and ships off: no stored count
+    /// changes until the captain approves the backfill and turns it on. Off, nothing is read, no
+    /// climb changes and no progress is recorded, so the pass starts from the top once it is on.
     case appleHealthStepRecalculation = "apple_health_step_recalculation_enabled"
 
     /// Writing the answers a climber gave before signing in - birthday, gender, height, weight and
@@ -173,7 +175,8 @@ enum RemoteFeatureFlag: String, CaseIterable, Sendable {
     /// The value used when the Remote Config backend has never successfully answered on this
     /// device.
     ///
-    /// Every kill switch ships `true`, and the rollouts - ``gearDropPush`` and ``freeWeekAfterDecline`` - ship `false`. Fetch failure falls back to the app's normal, tested behaviour
+    /// Every kill switch ships `true`, and the rollouts - ``gearDropPush``, ``freeWeekAfterDecline`` and
+    /// ``appleHealthStepRecalculation`` - ship `false`. Fetch failure falls back to the app's normal, tested behaviour
     /// rather than to "off". The reasoning is written up in
     /// `docs/remote-config-kill-switches.md`; the short version is that a fetch failure almost
     /// always means "this device is offline", and an offline device that silently stopped backing
@@ -181,7 +184,7 @@ enum RemoteFeatureFlag: String, CaseIterable, Sendable {
     /// prevent.
     var shippedDefault: Bool {
         switch self {
-        case .gearDropPush, .freeWeekAfterDecline: false
+        case .gearDropPush, .freeWeekAfterDecline, .appleHealthStepRecalculation: false
         default: true
         }
     }
@@ -248,7 +251,7 @@ enum RemoteFeatureFlag: String, CaseIterable, Sendable {
         case .appleHealthHistoryImport:
             return "Imports the Apple Health stair workouts from before the climber joined, once, as off-board history."
         case .appleHealthStepRecalculation:
-            return "Re-reads Health for earlier imports and lowers step counts the corrected read proves too high."
+            return "Re-reads Health for earlier imports and lowers step counts the corrected read proves too high. Ships off."
         case .onboardingAnswersProfileWrite:
             return "Writes the answers given before sign-in to the profile right after sign-in."
         case .weeklyTargetWrites:

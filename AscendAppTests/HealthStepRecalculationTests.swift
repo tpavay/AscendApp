@@ -162,7 +162,7 @@ struct HealthStepRecalculationTests {
 
     @Test
     func anOvercountedImportIsLoweredOnceAndCanBePutBack() async throws {
-        let harness = try AppleHealthImportHarness()
+        let harness = try AppleHealthImportHarness(featureFlags: .stepRecalculationRolledOut())
         let (workout, climb) = try preFixImport(daysAgo: 5, in: harness)
 
         await launch(harness.service)
@@ -191,7 +191,7 @@ struct HealthStepRecalculationTests {
 
     @Test
     func aDryRunReadsAndWritesNothing() async throws {
-        let harness = try AppleHealthImportHarness(recalculationIsDryRun: true)
+        let harness = try AppleHealthImportHarness(featureFlags: .stepRecalculationRolledOut(), recalculationIsDryRun: true)
         let (workout, climb) = try preFixImport(daysAgo: 5, in: harness)
 
         await launch(harness.service)
@@ -205,10 +205,8 @@ struct HealthStepRecalculationTests {
     }
 
     @Test
-    func theKillSwitchDefersTheWholePass() async throws {
-        let store = RemoteFeatureFlagStore(
-            snapshot: .resolving(remoteValues: [RemoteFeatureFlag.appleHealthStepRecalculation.key: false])
-        )
+    func theRolloutShipsOffAndChangesNothingUntilItIsTurnedOn() async throws {
+        let store = RemoteFeatureFlagStore()
         let harness = try AppleHealthImportHarness(featureFlags: store)
         let (_, climb) = try preFixImport(daysAgo: 5, in: harness)
 
@@ -216,12 +214,18 @@ struct HealthStepRecalculationTests {
 
         #expect(climb.steps == 4_000)
         #expect(harness.reader.windowReads.isEmpty)
+        #expect(harness.reader.snapshotQueries == 0)
         #expect(harness.settings.stepRecalculationProgress(for: AppleHealthImportHarness.userID) == .init())
+
+        store.apply(.resolving(remoteValues: [RemoteFeatureFlag.appleHealthStepRecalculation.key: true]))
+        await launch(harness.relaunchedService())
+
+        #expect(climb.steps == 3_000)
     }
 
     @Test
     func nothingRunsBeforeTheCloudClimbsAreBack() async throws {
-        let harness = try AppleHealthImportHarness()
+        let harness = try AppleHealthImportHarness(featureFlags: .stepRecalculationRolledOut())
         let (_, climb) = try preFixImport(daysAgo: 5, in: harness)
         harness.service.cancelInFlightWork()
 
@@ -233,7 +237,7 @@ struct HealthStepRecalculationTests {
 
     @Test
     func eachLaunchAsksAboutABoundedNumberOfClimbs() async throws {
-        let harness = try AppleHealthImportHarness()
+        let harness = try AppleHealthImportHarness(featureFlags: .stepRecalculationRolledOut())
         let limit = Policy.maximumClimbsPerLaunch
         for index in 0..<(limit + 7) {
             try preFixImport(daysAgo: Double(index + 1) / 4, in: harness)
@@ -253,7 +257,7 @@ struct HealthStepRecalculationTests {
 
     @Test
     func aWorkoutGoneFromHealthIsAskedDailyAndThenKeptForGood() async throws {
-        let harness = try AppleHealthImportHarness()
+        let harness = try AppleHealthImportHarness(featureFlags: .stepRecalculationRolledOut())
         let (workout, climb) = try preFixImport(daysAgo: 5, in: harness)
         harness.reader.workouts.removeAll { $0.uuid == workout.uuid }
 
@@ -273,7 +277,7 @@ struct HealthStepRecalculationTests {
 
     @Test
     func aFailedReadSaysNothingAboutTheClimb() async throws {
-        let harness = try AppleHealthImportHarness()
+        let harness = try AppleHealthImportHarness(featureFlags: .stepRecalculationRolledOut())
         let (_, climb) = try preFixImport(daysAgo: 5, in: harness)
         harness.reader.wholeSampleReadError = CocoaError(.fileReadUnknown)
 
@@ -290,7 +294,7 @@ struct HealthStepRecalculationTests {
 
     @Test
     func typedLiveAndAlreadyReadClimbsAreNeverAsked() async throws {
-        let harness = try AppleHealthImportHarness()
+        let harness = try AppleHealthImportHarness(featureFlags: .stepRecalculationRolledOut())
         for source in [WorkoutSource.manual, .headphoneMotion] {
             harness.context.insert(Workout(
                 name: "Other", date: harness.referenceNow.addingTimeInterval(-86_400), duration: 1_800,

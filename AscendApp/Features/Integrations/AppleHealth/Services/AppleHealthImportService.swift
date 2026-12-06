@@ -648,15 +648,12 @@ final class AppleHealthImportService: AuthenticatedSessionWorker {
     /// The one-time re-read of climbs imported before the clipped step read, once per launch.
     ///
     /// Its own task, so no caller waiting on a pass waits on it. It needs the climbs restored from
-    /// the cloud first, like a first pass does, and has its own kill switch.
+    /// the cloud first, like a first pass does, and a rollout that ships off, so off is its normal
+    /// state and records nothing.
     private func startStepRecalculationIfDue() {
         guard canImport, let modelContext, let userID = currentUserID(),
               cloudRestoreConfirmedUserID == userID, recalculatedUserID != userID,
-              RemoteFeatureGate.allows(
-                  .appleHealthStepRecalculation,
-                  path: "AppleHealthImportService.recalculate",
-                  store: featureFlags
-              ) else {
+              featureFlags.isEnabled(.appleHealthStepRecalculation) else {
             return
         }
         recalculatedUserID = userID
