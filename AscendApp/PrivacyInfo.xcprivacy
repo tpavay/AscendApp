@@ -118,7 +118,7 @@
             </array>
         </dict>
 
-        <!-- Coarse Location - profile city, region, and country selected by search or one-time current-location lookup; country is also used for first-party analytics segmentation -->
+        <!-- Coarse Location - profile city, region, and country selected by search or one-time current-location lookup; country is also used for first-party analytics segmentation. Also the device's time zone identifier (ClimberTimeZoneReporter, and the push device registration), used to send emails at a local hour and to place climbs on the climber's own calendar days -->
         <dict>
             <key>NSPrivacyCollectedDataType</key>
             <string>NSPrivacyCollectedDataTypeCoarseLocation</string>

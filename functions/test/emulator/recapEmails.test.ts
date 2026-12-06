@@ -24,6 +24,7 @@ import * as admin from "firebase-admin";
 import {
   buildRecapDedupeKey,
   buildRecapDocumentId,
+  recapEmailSendAt,
   runRecapCompose,
   runRecapSend,
   type CohortScanBound,
@@ -53,16 +54,19 @@ const MONTHLY_CTA_URL =
 
 // Fixed instants so every test seeds and asserts against the same closed
 // week, regardless of when the suite runs: compose at 00:30 UTC on the
-// Monday the week closed, send at 13:00 UTC the same day.
+// Monday the week closed, send at 9:00 that morning in Chicago (CDT) - the
+// zone of a climber whose app never reported one, which is every climber
+// here unless a test seeds otherwise.
 const composeNow = new Date("2026-09-28T00:30:00Z");
-const now = new Date("2026-09-28T13:00:00Z");
+const now = new Date("2026-09-28T14:00:00Z");
 const closedWeek = previousPeriod("weekly", now);
 const previousWeek = previousPeriod("weekly", closedWeek.startAt);
 const lastDormantClimbAt =
   new Date(closedWeek.startAt.getTime() - 2 * 86400000);
 // A Monday that is also the 1st.
 const monthFirstComposeNow = new Date("2027-02-01T00:30:00Z");
-const monthFirstSendNow = new Date("2027-02-01T13:00:00Z");
+// 9:00 in Chicago, on standard time in February.
+const monthFirstSendNow = new Date("2027-02-01T15:00:00Z");
 
 let db: admin.firestore.Firestore;
 let emulatorFetch: typeof fetch;
@@ -776,7 +780,13 @@ test(
       new Date(closedWeek.startAt.getTime() + 44 * 60 * 60 * 1000)
     );
 
-    await composeAndSend();
+    await runRecapCompose("weekly", composeNow);
+    // Tuesday 9:00 in Auckland: their Monday 9:00 came before the week
+    // closed.
+    await runRecapSend(
+      "weekly",
+      recapEmailSendAt(closedWeek, "Pacific/Auckland")
+    );
 
     const job = await readJob(
       buildRecapDedupeKey("weekly", closedWeek.key, "auckland-1")
@@ -1421,7 +1431,7 @@ test(
   "a monthly recap is stored and sent under the month, with no streak",
   async () => {
     const monthComposeNow = new Date("2026-09-01T00:30:00Z");
-    const monthSendNow = new Date("2026-09-01T13:00:00Z");
+    const monthSendNow = new Date("2026-09-01T14:00:00Z");
     const closedMonth = previousPeriod("monthly", monthSendNow);
     await seedFinalizedPeriod("monthly", closedMonth);
     await seedUser("monthly-1", "monthly@example.com");
@@ -1452,6 +1462,223 @@ test(
     assert.equal(payload.periodLabel, "August 2026");
     assert.equal(payload.currentStreakWeeks, undefined);
     assert.equal(payload.totalSteps, 12000);
+  }
+);
+
+// =============================================================================
+// Local send time: 9:00 on each climber's own clock
+// =============================================================================
+
+/**
+ * Seeds an active climber for the closed week, with an optional zone the
+ * app reported and an optional profile location.
+ * @param {string} uid - Climber
+ * @param {object} options - Where the climber's zone can come from
+ * @return {Promise<void>} Resolves once seeded
+ */
+async function seedLocalClimber(
+  uid: string,
+  options: {
+    appTimeZone?: string;
+    deviceTimeZone?: string;
+    location?: Record<string, string>;
+  } = {}
+): Promise<void> {
+  await seedUser(uid, `${uid}@example.com`);
+  if (options.location) {
+    await db.collection("users").doc(uid).set(options.location, {merge: true});
+  }
+  if (options.appTimeZone) {
+    await db.doc(`users/${uid}/lifecycle/state`).set({
+      device: {timeZone: options.appTimeZone},
+    });
+  }
+  if (options.deviceTimeZone) {
+    await db.doc(`users/${uid}/notification_devices/device-1`).set({
+      lastSeenAt: admin.firestore.Timestamp.fromDate(composeNow),
+      timeZone: options.deviceTimeZone,
+    });
+  }
+  await seedWeeklyStats(uid, closedWeek, {
+    totalFloors: 10,
+    totalSteps: 500,
+    totalWorkouts: 1,
+  });
+}
+
+/**
+ * Whether a climber's weekly recap email has been queued.
+ * @param {string} uid - Climber
+ * @return {Promise<boolean>} True once queued
+ */
+async function weeklyJobExists(uid: string): Promise<boolean> {
+  const snapshot = await db.collection(EMAIL_JOBS).doc(buildEmailJobId(
+    buildRecapDedupeKey("weekly", closedWeek.key, uid)
+  )).get();
+  return snapshot.exists;
+}
+
+test(
+  "each climber's recap is queued at their own 9:00, not one UTC hour",
+  async () => {
+    await seedLocalClimber("singapore", {appTimeZone: "Asia/Singapore"});
+    await seedLocalClimber("new-york", {appTimeZone: "America/New_York"});
+    await seedLocalClimber("tokyo", {appTimeZone: "Asia/Tokyo"});
+    await runRecapCompose("weekly", composeNow);
+
+    // 01:00 UTC Monday: 9:00 in Singapore, the middle of the night in New
+    // York, and Monday 10:00 in Tokyo - whose recap waits for Tuesday.
+    const first = await runRecapSend(
+      "weekly",
+      new Date("2026-09-28T01:00:00Z")
+    );
+    assert.equal(first.queued, 1);
+    assert.equal(first.notYetDue, 2);
+    assert.equal(await weeklyJobExists("singapore"), true);
+    assert.equal(await weeklyJobExists("new-york"), false);
+    assert.equal(await weeklyJobExists("tokyo"), false);
+
+    // 13:00 UTC is 9:00 in New York.
+    const second = await runRecapSend(
+      "weekly",
+      new Date("2026-09-28T13:00:00Z")
+    );
+    assert.equal(second.queued, 1);
+    assert.equal(second.alreadyQueued, 1);
+    assert.equal(await weeklyJobExists("new-york"), true);
+    assert.equal(await weeklyJobExists("tokyo"), false);
+
+    // Tuesday 00:00 UTC is Tuesday 9:00 in Tokyo.
+    const third = await runRecapSend(
+      "weekly",
+      new Date("2026-09-29T00:00:00Z")
+    );
+    assert.equal(third.queued, 1);
+    assert.equal(third.alreadyQueued, 2);
+    assert.equal(await weeklyJobExists("tokyo"), true);
+
+    const jobs = await db.collection(EMAIL_JOBS).get();
+    assert.equal(jobs.size, 3, "every climber gets exactly one recap");
+  }
+);
+
+test(
+  "the zone the app reported wins, then a push device, then the profile, then Chicago",
+  async () => {
+    await seedLocalClimber("app-zone", {
+      appTimeZone: "Europe/London",
+      deviceTimeZone: "America/Denver",
+      location: {location_country: "JP"},
+    });
+    await seedLocalClimber("device-zone", {
+      deviceTimeZone: "America/Denver",
+      location: {location_country: "JP"},
+    });
+    await seedLocalClimber("profile-zone", {
+      location: {location_city: "San Diego", location_country: "US",
+        location_region: "CA"},
+    });
+    await seedLocalClimber("no-zone");
+    await runRecapCompose("weekly", composeNow);
+
+    // 9:00 in London, Denver (MDT), Los Angeles (PDT) and Chicago (CDT).
+    const sweeps: Array<[string, string]> = [
+      ["2026-09-28T08:00:00Z", "app-zone"],
+      ["2026-09-28T14:00:00Z", "no-zone"],
+      ["2026-09-28T15:00:00Z", "device-zone"],
+      ["2026-09-28T16:00:00Z", "profile-zone"],
+    ];
+    for (const [at, uid] of sweeps) {
+      const send = await runRecapSend("weekly", new Date(at));
+      assert.equal(send.queued, 1, `${uid} at ${at}`);
+      assert.equal(await weeklyJobExists(uid), true, uid);
+    }
+
+    const first = await runRecapSend("weekly", new Date("2026-09-28T07:45:00Z"));
+    assert.deepEqual(first.timeZoneSources, {
+      app: 0,
+      default: 0,
+      device: 0,
+      location: 0,
+    }, "every recap was already queued, so nothing was looked up again");
+    assert.equal(first.alreadyQueued, 4);
+  }
+);
+
+test(
+  "a sweep before any climber's morning reserves their day and queues nothing",
+  async () => {
+    await seedLocalClimber("reserved", {appTimeZone: "America/Chicago"});
+    await runRecapCompose("weekly", composeNow);
+
+    const send = await runRecapSend("weekly", new Date("2026-09-28T01:00:00Z"));
+
+    assert.equal(send.queued, 0);
+    assert.equal(send.notYetDue, 1);
+    assert.equal(send.timeZoneSources.app, 1);
+    const day = await db.doc("users/reserved/email_days/2026-09-28").get();
+    assert.equal(day.get("state"), "reserved");
+    assert.equal(day.get("emailType"), "weekly_recap_active");
+    assert.equal(
+      day.get("dedupeKey"),
+      buildRecapDedupeKey("weekly", closedWeek.key, "reserved")
+    );
+  }
+);
+
+test(
+  "a climber whose whole morning passed without a sweep is not emailed at night",
+  async () => {
+    await seedLocalClimber("missed", {appTimeZone: "Europe/London"});
+    await runRecapCompose("weekly", composeNow);
+
+    // 21:00 in London: the window closed at 20:00.
+    const send = await runRecapSend("weekly", new Date("2026-09-28T20:00:00Z"));
+
+    assert.equal(send.queued, 0);
+    assert.equal(send.missedSendWindow, 1);
+    assert.equal(await weeklyJobExists("missed"), false);
+  }
+);
+
+test("a sweep outside the week's send span reads and sends nothing",
+  async () => {
+    await seedLocalClimber("quiet");
+    await runRecapCompose("weekly", composeNow);
+
+    const early = await runRecapSend("weekly", new Date("2026-09-28T00:45:00Z"));
+    const late = await runRecapSend("weekly", new Date("2026-09-29T14:00:00Z"));
+
+    for (const summary of [early, late]) {
+      assert.equal(summary.outsideSendSpan, true);
+      assert.equal(summary.recapCount, 0);
+      assert.equal(summary.recapsMissing, false);
+    }
+    assert.equal(await weeklyJobExists("quiet"), false);
+  });
+
+test(
+  "on a Monday that is the 1st a Tokyo climber gets only the monthly, on Tuesday morning",
+  async () => {
+    const {sendWeek, month} = await seedMondayFirst("tokyo-first");
+    await db.doc("users/tokyo-first/lifecycle/state").set({
+      device: {timeZone: "Asia/Tokyo"},
+    });
+    await runRecapCompose("weekly", monthFirstComposeNow);
+    await runRecapCompose("monthly", monthFirstComposeNow);
+
+    const tokyoMorning = recapEmailSendAt(month, "Asia/Tokyo");
+    assert.equal(tokyoMorning.toISOString(), "2027-02-02T00:00:00.000Z");
+    const weekly = await runRecapSend("weekly", tokyoMorning);
+    const monthly = await runRecapSend("monthly", tokyoMorning);
+
+    assert.equal(weekly.skippedForMonthly, 1);
+    assert.equal(weekly.queued, 0);
+    assert.equal(monthly.queued, 1);
+    const weeklyJob = await db.collection(EMAIL_JOBS).doc(buildEmailJobId(
+      buildRecapDedupeKey("weekly", sendWeek.key, "tokyo-first")
+    )).get();
+    assert.equal(weeklyJob.exists, false);
   }
 );
 

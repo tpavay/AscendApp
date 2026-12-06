@@ -16,6 +16,9 @@ import test, {before, beforeEach} from "node:test";
 import assert from "node:assert/strict";
 import * as admin from "firebase-admin";
 import {recordLifecycleEvent} from "../../src/lifecycle.js";
+import {
+  resolveClimberTimeZoneWithSource,
+} from "../../src/email/climberTimeZone.js";
 
 const uid = "climber-lifecycle-1";
 
@@ -271,5 +274,45 @@ test("an Apple Health event survives a non-boolean auto import flag",
     assert.equal(
       Object.keys(appleHealth).includes("autoImportEnabled"),
       false
+    );
+  });
+
+test("the app's reported time zone becomes the zone every email reads first",
+  async () => {
+    await db.doc(`users/${uid}/notification_devices/device-1`).set({
+      lastSeenAt: admin.firestore.Timestamp.now(),
+      timeZone: "America/Denver",
+    });
+    await recordV2("time_zone_observed", {timeZone: "Asia/Tokyo"});
+
+    const state = await readState();
+    const device = state.device as Record<string, unknown>;
+    assert.equal(device.timeZone, "Asia/Tokyo");
+    assert.ok(device.timeZoneObservedAt instanceof admin.firestore.Timestamp);
+    assert.deepEqual(
+      await resolveClimberTimeZoneWithSource(db, uid),
+      {source: "app", timeZone: "Asia/Tokyo"}
+    );
+
+    // Travelling replaces it.
+    await recordV2("time_zone_observed", {timeZone: "Europe/Paris"});
+    assert.equal(
+      ((await readState()).device as Record<string, unknown>).timeZone,
+      "Europe/Paris"
+    );
+  });
+
+test("a time zone that is not a real zone is refused and stores nothing",
+  async () => {
+    for (const timeZone of ["Mars/Olympus_Mons", "", 42, "A".repeat(65)]) {
+      await assert.rejects(
+        recordV2("time_zone_observed", {timeZone}),
+        /Unsupported time zone/
+      );
+    }
+    assert.equal((await readEvent("time_zone_observed_v1")).exists, false);
+    assert.deepEqual(
+      await resolveClimberTimeZoneWithSource(db, uid),
+      {source: "default", timeZone: "America/Chicago"}
     );
   });

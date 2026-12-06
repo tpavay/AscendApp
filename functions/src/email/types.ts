@@ -313,6 +313,11 @@ export type EmailJobPayload =
 export interface EmailJobDocument {
   attemptCount: number;
   createdAt: admin.firestore.Timestamp;
+  /**
+   * How many times the one-email-a-day rule moved this job to the next
+   * morning (`email/dailyEmailCap.ts`). Absent until it first does.
+   */
+  dailyCapDeferrals?: number;
   dedupeKey: string;
   lastErrorCode: string | null;
   lastErrorMessage: string | null;

@@ -20,6 +20,8 @@ struct AuthenticatedSessionWorkChain {
     let processPendingUploads: Step
     let bootstrapLocalState: Step
     let synchronizePushDevice: Step
+    /// Tells the server which time zone the climber's clock is in, so emails land on their morning.
+    let reportTimeZone: Step
     /// Whether the account this chain was scheduled for is still the signed-in one.
     let isCurrentSession: @MainActor @Sendable () -> Bool
 
@@ -39,5 +41,8 @@ struct AuthenticatedSessionWorkChain {
         guard isCurrentSession() else { return }
 
         await synchronizePushDevice()
+        guard isCurrentSession() else { return }
+
+        await reportTimeZone()
     }
 }
