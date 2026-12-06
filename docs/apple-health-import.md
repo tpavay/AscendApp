@@ -136,7 +136,6 @@ Steps that fail the unsaveable test in `AppleHealthImportPolicy.importableSteps`
 
 Imported climbs go through `ClimbPacePolicy` and the join-date rule exactly like a typed climb.
 Up to 220 steps a minute ranks, 220 to 300 is saved and kept off leaderboards and the Best Efforts that feed them, and the server re-derives eligibility from `source`, `steps` and `durationSeconds` and never reads the device's verdict.
-A long one is held to a lower line on the boards alone (The sustained limit).
 A change to steps, time or date, edited here or restored from the cloud, re-runs the check, and nothing else does.
 There is no report button, no review queue, and no hold on a top placing.
 
@@ -187,12 +186,6 @@ Measured on 2026-12-05 on an Apple silicon Mac, not on a climber's phone:
   Only a workout with no steps of its own is read at all, and it is read at discovery and again at import.
 - The server sweep over one climber's rows (Node): 0.3 ms for 1,000, 0.4 ms for 2,400 and 1.3 ms for 10,000.
   It adds no Firestore read.
-
-## The sustained limit
-
-A climb Ascend did not measure that runs twenty minutes or more and averages more than 160 steps a minute is saved and never counts on a leaderboard (`ClimbPacePolicy.isOverSustainedLimit`, `isOverSustainedLimit` in `leaderboardStats.ts`, held together by `SharedTestVectors/climb-pace-policy-vector.json`).
-It is silent: the climb keeps its stored verdict, its records and its screens, and no new copy says anything.
-The captain set it on 2026-12-05, reversing the 2026-11-06 one-ceiling decision for long unmeasured climbs only; 220 remains the outer limit and live climbs are untouched.
 
 ## What an imported climb remembers
 

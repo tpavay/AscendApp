@@ -19,9 +19,8 @@
  * backfill script (scripts/backfill-leaderboard-stats.mjs) all call
  * `reconcileLeaderboardStats`. Never fork per-trigger logic.
  *
- * Two rules narrow it further for climbs nobody measured: a long one faster
- * than 160 steps a minute does not count (`isOverSustainedLimit`), and a
- * session stored twice counts once (sessionDedupe.ts).
+ * One more rule narrows it for climbs nobody measured: a session stored
+ * twice counts once (sessionDedupe.ts).
  *
  * WHAT THIS DOES NOT DO. Every workout document is still authored by the
  * device: there is no App Check attestation and no server-side sensor
@@ -134,39 +133,6 @@ export const MAX_AVERAGE_STEPS_PER_MINUTE = 220;
  */
 export const MAX_UNMEASURED_AVERAGE_STEPS_PER_MINUTE = 220;
 export const MAX_WORKOUT_DURATION_SECONDS = 24 * 60 * 60;
-
-/**
- * The limit on a long climb Ascend did not measure: from twenty minutes up, one
- * averaging more than 160 steps a minute is saved and never counts on a board.
- *
- * Nobody is told and nothing on the climb says so. It exists because a count
- * inflated by a bad Health read or a bad writer can sit well under the 220
- * ceiling for three quarters of an hour, a pace the headphone-measured climbs
- * in production never came near (117 a minute at that length on 2026-12-05).
- * 220 stays the outer line, and a live climb is not subject to this.
- *
- * Mirrors `ClimbPacePolicy.isOverSustainedLimit` on the device, held together
- * by `SharedTestVectors/climb-pace-policy-vector.json`.
- */
-export const SUSTAINED_UNMEASURED_STEPS_PER_MINUTE = 160;
-export const SUSTAINED_MINIMUM_DURATION_SECONDS = 20 * 60;
-
-/**
- * Whether a climb is a long unmeasured one faster than the sustained limit.
- * @param {string} source The workout's stored `source`.
- * @param {number} steps Its steps.
- * @param {number} durationSeconds Its duration.
- * @return {boolean} True when it must not count.
- */
-export function isOverSustainedLimit(
-  source: string,
-  steps: number,
-  durationSeconds: number
-): boolean {
-  return source !== LIVE_SENSOR_SOURCE &&
-    durationSeconds >= SUSTAINED_MINIMUM_DURATION_SECONDS &&
-    steps * 60 > SUSTAINED_UNMEASURED_STEPS_PER_MINUTE * durationSeconds;
-}
 
 /**
  * The cadence ceiling for one workout origin.
@@ -444,9 +410,6 @@ export function parseEligibleWorkout(
 
   const ceiling = maxAverageStepsPerMinute(data.source);
   if (steps / (durationSeconds / 60) > ceiling) {
-    return null;
-  }
-  if (isOverSustainedLimit(data.source, steps, durationSeconds)) {
     return null;
   }
 

@@ -6,9 +6,9 @@ struct LeaderboardWorkoutSnapshot: Equatable, Sendable, Identifiable {
     let duration: TimeInterval
     let steps: Int
     let floors: Int
-    /// Whether the climb is on the boards at all. A climb the pace check or the sustained limit
-    /// keeps off them adds nothing to the optimistic overlay, so a climber is never shown a total
-    /// the server will not rank them on.
+    /// Whether the climb is on the boards at all. A climb the pace check keeps off them adds
+    /// nothing to the optimistic overlay, so a climber is never shown a total the server will not
+    /// rank them on.
     let countsTowardLeaderboards: Bool
     /// How the numbers were come by, which is what the same-session rule weighs. Nil for a source
     /// that never competes.
@@ -39,12 +39,7 @@ struct LeaderboardWorkoutSnapshot: Equatable, Sendable, Identifiable {
             duration: workout.duration,
             steps: workout.steps,
             floors: workout.floors,
-            countsTowardLeaderboards: workout.leaderboardStatus == .eligible
-                && !ClimbPacePolicy.isOverSustainedLimit(
-                    origin: workout.origin,
-                    steps: workout.steps,
-                    duration: workout.duration
-                ),
+            countsTowardLeaderboards: workout.leaderboardStatus == .eligible,
             sessionKind: SessionDedupe.Kind(source: workout.source)
         )
     }

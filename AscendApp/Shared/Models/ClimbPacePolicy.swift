@@ -24,11 +24,10 @@ import Foundation
 /// production climbs measured on 2026-10-30 averaged 127. It was 200 until the captain matched it
 /// to the live sensor gate on 2026-11-06, one ceiling for every climb.
 ///
-/// The captain reversed that for long unmeasured climbs only on 2026-12-05: from twenty minutes
-/// up, one averaging more than 160 a minute never counts on a board
-/// (``isOverSustainedLimit(origin:steps:duration:)``), because an inflated count can sit under 220
-/// for three quarters of an hour. It is silent on purpose: the climb saves, keeps its own verdict
-/// and says nothing, and only the board totals leave it out. 220 stays the outer line.
+/// There is no second, lower line for long climbs: 220 is the only pace limit, at any length. A
+/// count inflated by the app's own Health read is fixed at the read (`HealthWorkoutStepRule`,
+/// `SessionDedupe`), and a climber can edit a step count in Apple Health themselves, so ranking
+/// does not second-guess a plausible pace.
 ///
 /// The server applies the same two numbers again - `functions/src/leaderboardStats.ts` for the
 /// ceiling and `isPhysicallyPossibleClimb` in `firestore.rules` for the absurd bound - and
@@ -43,23 +42,6 @@ enum ClimbPacePolicy {
     /// every climb this lets through is one the cloud accepts: a refused write is a climb that can
     /// never back up.
     static let absurdStepsPerMinute: Double = 300
-
-    /// The average cadence a long climb Ascend did not measure may not exceed and still count on a
-    /// board. Equal to `SUSTAINED_UNMEASURED_STEPS_PER_MINUTE` in `leaderboardStats.ts`.
-    static let sustainedStepsPerMinute: Double = 160
-
-    /// How long a climb must run before ``sustainedStepsPerMinute`` applies to it.
-    static let sustainedMinimumDuration: TimeInterval = 20 * 60
-
-    /// Whether a climb is a long unmeasured one faster than the sustained limit.
-    ///
-    /// Not part of ``verdict(steps:duration:)`` or `leaderboardStatus`: nothing a climber sees
-    /// reads this. Only what the boards add up does, here and on the server.
-    static func isOverSustainedLimit(origin: ClimbOrigin, steps: Int, duration: TimeInterval) -> Bool {
-        origin != .live
-            && duration >= sustainedMinimumDuration
-            && Double(steps) * 60 > sustainedStepsPerMinute * duration
-    }
 
     /// The most steps one climb can hold. Equal to `isPhysicallyPossibleClimb`'s per-submission
     /// cap in `firestore.rules`, just above the 24-hour StairMaster record, so a typed climb the
