@@ -166,7 +166,6 @@ struct LoggedClimbSaveTests {
         service.configure(modelContext: context)
         let reference = Self.now
 
-        // Ten minutes long, so the sustained limit for long climbs plays no part.
         let workout = try #require(
             LoggedClimbService.makeWorkout(
                 input: input(steps: 2_200, seconds: 600, date: reference),

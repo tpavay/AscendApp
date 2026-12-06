@@ -14,8 +14,6 @@ struct ClimbPacePolicyTests {
         let leaderboardCeilingStepsPerMinute: Double
         let absurdStepsPerMinute: Double
         let liveSensorCeilingStepsPerMinute: Double
-        let sustainedStepsPerMinute: Double
-        let sustainedMinimumDurationSeconds: Double
         let cases: [Case]
 
         struct Case: Decodable {
@@ -78,14 +76,11 @@ struct ClimbPacePolicyTests {
     }
 
     /// What the device adds into its own board totals is what the server will count, for every
-    /// climb Ascend did not measure - including the long ones over the sustained limit, which
-    /// keep their verdict and say nothing.
+    /// climb Ascend did not measure, long ones included.
     @Test
     @MainActor
     func theDevicesBoardTotalsAgreeWithTheServerOnEveryUnmeasuredCase() throws {
         let vector = try Self.vector()
-        #expect(vector.sustainedStepsPerMinute == ClimbPacePolicy.sustainedStepsPerMinute)
-        #expect(vector.sustainedMinimumDurationSeconds == ClimbPacePolicy.sustainedMinimumDuration)
 
         for testCase in vector.cases {
             let source = try #require(WorkoutSource(rawValue: testCase.source), "\(testCase.name)")
@@ -107,6 +102,27 @@ struct ClimbPacePolicyTests {
     }
 
     // MARK: - Boundaries, written out
+
+    /// 220 is the only pace limit, at any length: a half hour at 170 a minute counts on the
+    /// device's board totals and a half hour at 230 does not.
+    @Test
+    @MainActor
+    func aLongClimbCountsOnTheBoardsUpToTheCeilingAndNotPastIt() {
+        func counts(steps: Int) -> Bool {
+            let workout = Workout(
+                name: "Typed", date: Date(), duration: 1_800,
+                steps: steps, floors: Workout.stepsToFloors(steps), source: .manual
+            )
+            workout.leaderboardStatus = ClimbPacePolicy.leaderboardStatus(
+                origin: .manual, steps: steps, duration: 1_800
+            )
+            return LeaderboardWorkoutSnapshot(workout: workout).countsTowardLeaderboards
+        }
+
+        #expect(counts(steps: 5_100), "170 a minute for 30 minutes")
+        #expect(counts(steps: 6_600), "220 a minute for 30 minutes")
+        #expect(!counts(steps: 6_900), "230 a minute for 30 minutes")
+    }
 
     @Test
     func aClimbAtExactlyTheCeilingRanks() {

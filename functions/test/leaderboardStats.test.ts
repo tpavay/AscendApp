@@ -315,7 +315,6 @@ test("the pre-join rule drops history from every board it would have fed",
 
 test("editing a typed climb across the ceiling moves it on and off the board",
   () => {
-    // Ten minutes, under the length the sustained limit starts at.
     const typed = (steps: number) => makeWorkout({
       source: "manual",
       steps,
@@ -326,17 +325,23 @@ test("editing a typed climb across the ceiling moves it on and off the board",
     assert.equal(parseEligibleWorkout("w1", typed(220 * 10 + 1)), null);
   });
 
-test("a long climb nobody measured is held to the sustained limit", () => {
-  const long = (source: string, steps: number, durationSeconds = 1200) =>
-    parseEligibleWorkout("w1", makeWorkout({source, steps, durationSeconds}));
+test("a long climb nobody measured counts up to the 220 a minute ceiling",
+  () => {
+    const long = (source: string, steps: number, durationSeconds: number) =>
+      parseEligibleWorkout("w1", makeWorkout({source, steps, durationSeconds}));
 
-  assert.ok(long("manual", 160 * 20));
-  assert.equal(long("manual", 160 * 20 + 1), null);
-  assert.equal(long("apple_health", 160 * 20 + 1), null);
-  assert.equal(long("hevy", 160 * 20 + 1), null);
-  assert.ok(long("apple_health", 190 * 19, 1199), "under twenty minutes");
-  assert.ok(long("headphone_motion", 200 * 20), "measured by Ascend");
-});
+    // Thirty minutes at 170 a minute, the pace the old sustained limit left
+    // off the boards.
+    assert.ok(long("manual", 170 * 30, 1800));
+    assert.ok(long("apple_health", 170 * 30, 1800));
+    assert.ok(long("hevy", 190 * 45, 2700));
+    assert.ok(long("apple_health", 220 * 30, 1800), "at the ceiling");
+    // 230 a minute is over the one pace limit that remains.
+    assert.equal(long("manual", 230 * 30, 1800), null);
+    assert.equal(long("apple_health", 230 * 30, 1800), null);
+    assert.equal(long("apple_health", 220 * 30 + 1, 1800), null);
+    assert.ok(long("headphone_motion", 200 * 20, 1200), "measured by Ascend");
+  });
 
 test("a typed climb the device calls eligible still has to pass the server",
   () => {
@@ -656,9 +661,9 @@ test("a session stored twice counts once on every open board", async () => {
 
 test("a record that does not count cannot displace the one that does",
   async () => {
-    // The longer twin is a sustained 186 a minute. Judged before the pace
-    // limits it would win the session and then be left out, taking the honest
-    // record with it.
+    // The longer twin is 230 a minute, over the ceiling. Judged before the
+    // pace limit it would win the session and then be left out, taking the
+    // honest record with it.
     const imported = (steps: number, durationSeconds: number) => makeWorkout({
       source: "apple_health",
       durationSeconds,
@@ -666,7 +671,7 @@ test("a record that does not count cannot displace the one that does",
     });
     const store = makeStore({
       workouts: [
-        {id: "inflated", data: imported(7787, 2508)},
+        {id: "inflated", data: imported(9614, 2508)},
         {id: "honest", data: imported(3200, 2400)},
       ],
       existingRows: [],
@@ -681,11 +686,11 @@ test("a record that does not count cannot displace the one that does",
     }
   });
 
-test("a climber with only sustained-limit climbs loses the open rows",
+test("a climber with only over-ceiling climbs loses the open rows",
   async () => {
     const store = makeStore({
       workouts: [{id: "w1", data: makeWorkout({
-        source: "apple_health", durationSeconds: 2700, steps: 7343,
+        source: "apple_health", durationSeconds: 2700, steps: 10350,
       })}],
       existingRows: [storedRow(currentPeriod("weekly", NOW))],
     });
