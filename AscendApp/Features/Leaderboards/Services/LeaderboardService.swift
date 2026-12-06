@@ -42,9 +42,15 @@ final class LeaderboardService {
             context.delete(stat)
         }
 
+        // Across the whole history before any window is cut, so a pair that straddles a period
+        // boundary is still one pair.
+        let counted = LeaderboardWorkoutSnapshot.countingOnce(
+            ownedWorkouts.map(LeaderboardWorkoutSnapshot.init(workout:))
+        )
+
         for timeFrame in LeaderboardTimeFrame.allCases {
             let period = timeFrame.currentPeriod(referenceDate: referenceDate)
-            let aggregate = aggregate(for: timeFrame, workouts: ownedWorkouts, referenceDate: referenceDate)
+            let aggregate = aggregate(for: timeFrame, climbs: counted, referenceDate: referenceDate)
             let stats = LeaderboardStats(userId: userId, timeFrame: timeFrame, period: period)
             stats.replaceTotals(with: aggregate, period: period, updatedAt: referenceDate)
             context.insert(stats)
@@ -67,7 +73,10 @@ final class LeaderboardService {
             return true
         }
 
-        if try needsCurrentSchemaRebuild(for: userId, referenceDate: referenceDate) {
+        // A delta cannot express "this climb is a second record of that one", so a change next to
+        // one is added up from the whole history instead.
+        if try needsCurrentSchemaRebuild(for: userId, referenceDate: referenceDate)
+            || sharesASession(impact, userId: userId) {
             let workouts = try fetchWorkouts(for: userId)
             try rebuildCurrentStats(for: userId, workouts: workouts, referenceDate: referenceDate)
             return true
@@ -130,12 +139,42 @@ final class LeaderboardService {
 
     private func aggregate(
         for timeFrame: LeaderboardTimeFrame,
-        workouts: [Workout],
+        climbs: [LeaderboardWorkoutSnapshot],
         referenceDate: Date
     ) -> LeaderboardAggregate {
-        workouts.reduce(into: .zero) { aggregate, workout in
-            guard timeFrame.contains(workout.date, referenceDate: referenceDate) else { return }
-            aggregate = aggregate + LeaderboardWorkoutSnapshot(workout: workout).aggregate
+        climbs.reduce(into: .zero) { aggregate, climb in
+            guard timeFrame.contains(climb.date, referenceDate: referenceDate) else { return }
+            aggregate = aggregate + climb.aggregate
+        }
+    }
+
+    /// Whether any session is recorded twice around these changes, before them or after.
+    ///
+    /// Reads only the climbs near the changed ones, and only the columns the rule weighs.
+    private func sharesASession(_ impact: LeaderboardMutationImpact, userId: String) throws -> Bool {
+        guard case .incremental(let changes) = impact else { return false }
+        let touched = changes.flatMap { [$0.before, $0.after].compactMap { $0 } }
+        guard let first = touched.map(\.date).min(),
+              let last = touched.map({ $0.date.addingTimeInterval($0.duration) }).max() else {
+            return false
+        }
+
+        let owner: String? = userId
+        let earliest = first.addingTimeInterval(-ClimbPacePolicy.maximumDuration)
+        var descriptor = FetchDescriptor<Workout>(
+            predicate: #Predicate<Workout> { workout in
+                workout.ownerUserId == owner && workout.date >= earliest && workout.date < last
+            }
+        )
+        descriptor.propertiesToFetch = [
+            \.id, \.date, \.duration, \.steps, \.floors, \.sourceRawValue, \.leaderboardStatusRawValue
+        ]
+        let after = try requireContext().fetch(descriptor).map(LeaderboardWorkoutSnapshot.init(workout:))
+
+        let changed = Set(changes.compactMap { ($0.after ?? $0.before)?.id })
+        let before = after.filter { !changed.contains($0.id) } + changes.compactMap(\.before)
+        return [after, before].contains { climbs in
+            LeaderboardWorkoutSnapshot.countingOnce(climbs).count < climbs.filter(\.countsTowardLeaderboards).count
         }
     }
 

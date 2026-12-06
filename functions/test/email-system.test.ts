@@ -293,6 +293,36 @@ test("weekly active recap states the period totals in past tense", () => {
   assert.doesNotMatch(rendered.text, /this week/i);
 });
 
+test("a count of one takes the singular in html, text and preheader", () => {
+  const rendered = renderWeeklyRecapActiveEmail({
+    ...baseWeeklyActivePayload,
+    climbsCompleted: 1,
+    totalFloors: 1,
+    totalSteps: 1,
+  });
+
+  assert.match(rendered.text, /^1 step$/m);
+  assert.match(rendered.text, /^1 floor$/m);
+  assert.match(rendered.text, /^1 climb completed$/m);
+  assert.match(rendered.html, />climb completed</);
+  assert.match(rendered.html, />step</);
+  assert.match(rendered.html, />floor</);
+  assert.match(rendered.html, /1 climb, 1 step last week\./);
+  assert.doesNotMatch(rendered.html, /climbs completed/);
+});
+
+test("any other count takes the plural, zero included", () => {
+  const rendered = renderWeeklyRecapActiveEmail({
+    ...baseWeeklyActivePayload,
+    climbsCompleted: 2,
+    totalFloors: 0,
+  });
+
+  assert.match(rendered.text, /^2 climbs completed$/m);
+  assert.match(rendered.text, /^0 floors$/m);
+  assert.match(rendered.html, />climbs completed</);
+});
+
 /**
  * The four stat tiles of a rendered recap, as their opening cell tags.
  * @param {string} html - Rendered recap HTML
@@ -344,6 +374,60 @@ test("a delta chip on one tile makes room on all four", () => {
   assert.equal(tiles.length, 4);
   assert.equal(new Set(tiles).size, 1);
   assert.match(tiles[0], /height="124"/);
+});
+
+test("a long number shrinks every headline in the grid to fit its tile", () => {
+  // At 320 points a tile leaves its number 95 points, and at the usual size
+  // 123,456 spilled out of it.
+  for (const [totalSteps, size] of [[9578, 30], [57716, 26], [123456, 23]]) {
+    const rendered = renderWeeklyRecapActiveEmail({
+      ...baseWeeklyActivePayload,
+      totalSteps,
+    });
+    const grid = rendered.html.slice(
+      rendered.html.indexOf("Your week in review"),
+      rendered.html.indexOf("Your activity")
+    );
+    const sizes = [...grid.matchAll(/<p style="margin:0;font-size:(\d+)px/g)]
+      .map((match) => Number(match[1]));
+    assert.deepEqual(sizes, [size, size, size, size], `${totalSteps}`);
+  }
+});
+
+test("a delta chip breaks only between its number and its comparison", () => {
+  const rendered = renderWeeklyRecapActiveEmail({
+    ...baseWeeklyActivePayload,
+    stepsDelta: {direction: "up", label: "vs last week", value: "121,456"},
+  });
+  assert.match(
+    rendered.html,
+    /white-space:nowrap;">▲ 121,456<br>vs last week<\/span>/
+  );
+});
+
+test("two badge cards are cells of one fixed row, so they stay one height", () => {
+  const rendered = renderWeeklyRecapActiveEmail({
+    ...baseWeeklyActivePayload,
+    earnedBadges: [
+      {id: "top10", label: "Top 10"},
+      {
+        detail: "Eiffel Tower, Burj Khalifa, Empire State Building",
+        id: "first-ascent",
+        label: "First Ascents",
+      },
+    ],
+  });
+  const tableStart = rendered.html.indexOf("table-layout:fixed");
+  const row = rendered.html.slice(
+    tableStart,
+    rendered.html.indexOf("</table>", tableStart)
+  );
+
+  // Each card is its own cell, with a gutter cell between them and no inner
+  // box left to size itself.
+  assert.equal(row.match(/<td width="50%" valign="middle"/g)?.length, 2);
+  assert.match(row, /<\/td><td width="12"[^>]*>&nbsp;<\/td><td width="50%"/);
+  assert.equal(row.match(/<\/tr>/g)?.length, 1);
 });
 
 test("weekly active recap surfaces deltas and streak", () => {
@@ -407,12 +491,13 @@ test("a rank with no qualifying percentile band still shows the concrete rank", 
 test("earned badges reuse the app's real achievement badge artwork", () => {
   const rendered = renderWeeklyRecapActiveEmail({
     ...baseWeeklyActivePayload,
-    earnedBadges: [{detail: "globally", id: "top10", label: "Top 10"}],
+    earnedBadges: [{id: "top10", label: "Top 10"}],
     fieldSize: 900,
     rank: 42,
   });
 
-  assert.match(rendered.text, /Achievement earned: Top 10 \(globally\)/);
+  assert.match(rendered.text, /^Achievement earned: Top 10$/m);
+  assert.doesNotMatch(rendered.html + rendered.text, /globally/i);
   assert.match(rendered.html, /Top 10/);
   assert.match(rendered.html, /images\/badges\/top10\.png/);
 });
@@ -421,7 +506,7 @@ test("a first ascent this period earns its own badge alongside a rank badge", ()
   const rendered = renderWeeklyRecapActiveEmail({
     ...baseWeeklyActivePayload,
     earnedBadges: [
-      {detail: "globally", id: "top100", label: "Top 100"},
+      {id: "top100", label: "Top 100"},
       {detail: "Eiffel Tower", id: "first-ascent", label: "First Ascent"},
     ],
     fieldSize: 900,
@@ -430,7 +515,7 @@ test("a first ascent this period earns its own badge alongside a rank badge", ()
 
   assert.match(rendered.html, /images\/badges\/top100\.png/);
   assert.match(rendered.html, /images\/badges\/first-ascent\.png/);
-  assert.match(rendered.text, /Achievement earned: Top 100 \(globally\)/);
+  assert.match(rendered.text, /^Achievement earned: Top 100$/m);
   assert.match(
     rendered.text,
     /Achievement earned: First Ascent \(Eiffel Tower\)/
@@ -566,6 +651,55 @@ test("first ascents are listed instead of a suggested climb when the climber hol
   // The generic suggestion is not also shown - one clear thing to look at.
   assert.doesNotMatch(rendered.text, /Tokyo Skytree is open and ready/);
   assert.match(rendered.html, /images\/badges\/first-ascent\.png/);
+});
+
+/**
+ * How many times a landmark is named in a piece of rendered mail.
+ * @param {string} rendered - Rendered html or text
+ * @param {string} name - Landmark name
+ * @return {number} Occurrences
+ */
+function timesNamed(rendered: string, name: string): number {
+  return rendered.split(name).length - 1;
+}
+
+test("the inactive email lists held First Ascents once", () => {
+  for (const firstAscents of [
+    ["Eiffel Tower"],
+    ["Eiffel Tower", "Burj Khalifa"],
+  ]) {
+    const rendered = renderMonthlyRecapInactiveEmail({
+      ctaUrl: APP_STORE_TEST_URL,
+      earnedBadges: [{
+        detail: firstAscents.join(", "),
+        id: "first-ascent",
+        label: "First Ascents",
+      }],
+      firstAscents,
+      gapCount: 2,
+      periodLabel: "September 2026",
+    });
+
+    for (const name of firstAscents) {
+      assert.equal(timesNamed(rendered.html, name), 1, `html: ${name}`);
+      assert.equal(timesNamed(rendered.text, name), 1, `text: ${name}`);
+    }
+    // The artwork stays; only the second copy of the list is gone.
+    assert.match(rendered.html, /images\/badges\/first-ascent\.png/);
+    assert.doesNotMatch(rendered.text, /Achievement earned/);
+  }
+});
+
+test("the inactive email centers its button, as the recap does", () => {
+  const rendered = renderWeeklyRecapInactiveEmail({
+    ctaUrl: APP_STORE_TEST_URL,
+    earnedBadges: [],
+    firstAscents: [],
+    gapCount: 2,
+    periodLabel: "Sep 15-21, 2026",
+  });
+
+  assert.match(rendered.html, /text-align:center;"><a href="[^"]*id6757202987/);
 });
 
 test("no achievement badge for a dormant climber with no First Ascents", () => {

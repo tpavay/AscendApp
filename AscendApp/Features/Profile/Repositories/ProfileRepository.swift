@@ -1,7 +1,14 @@
 import Foundation
 @preconcurrency import FirebaseFirestore
 
-final class ProfileRepository: Sendable {
+/// What `ProfileScreenViewModel` reads from the cloud, so a test can stand in for the network.
+protocol ProfileRemoteReading: Sendable {
+    func fetchRemoteBundle(userId: String) async throws -> ProfileRemoteBundle
+    func fetchAchievements(userId: String) async throws -> [ProfileAchievementRecord]
+    func fetchStats(userId: String) async throws -> ProfileStatsSnapshot?
+}
+
+final class ProfileRepository: ProfileRemoteReading, Sendable {
     static let shared = ProfileRepository()
 
     private let db = Firestore.firestore()

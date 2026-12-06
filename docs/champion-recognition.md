@@ -97,6 +97,9 @@ The 13:00 UTC recap email sends from this stored payload, so the app and the ema
 The send first re-runs compose, create-only, so a period whose 00:30 compose never ran still gets its recaps; that pass also recomposes a stored `inactive` or `never_climbed` recap as `active`, keeping `seenAt`, when a climb inside the period synced after 00:30.
 That pass is best effort: if it fails, `recapEmails.composeAtSendDegraded` names the period and the recaps already stored still send, each behind its own per-climber checks.
 No zero-activity email is sent to a climber whose latest workout started at or after the period's start, and one whose late-synced older climb is newer than the stored `lastClimbAt` has its gap rewritten before the email.
+The zero-activity email goes out only at a `gapCount` of 1, 2 or 4 weeks or 1, 2 or 3 months, and never for a recap with no `lastClimbAt`.
+On a Monday that is the 1st, a climber who is emailed the monthly recap is not emailed the weekly one.
+Neither rule changes what is stored or what the app shows.
 The owner may read it and may set `seenAt` once, to `request.time`; nothing else is client-writable.
 
 | Field | Type | Meaning |
@@ -117,7 +120,7 @@ The owner may read it and may set `seenAt` once, to `request.time`; nothing else
 | `active.firstAscents` | array of maps | `{climbId, name}` for every First Ascent claimed by a workout that started in this period; `name` is null when the catalogue could not name the climb |
 | `active.landmarksFinished` | array of strings | Every landmark finished in the period, by name, or by climb id when the catalogue could not name it |
 | `active.currentStreakWeeks` | int or null | Consecutive UTC weeks with a climb, ending with this one; weekly only, null monthly |
-| `active.calendar` | array of maps | `{dayOfMonth, level}` per cell, Monday-aligned: `level` is `peak`, `active`, `none`, or `blank` for a filler cell whose `dayOfMonth` is null |
+| `active.calendar` | array of maps | `{dayOfMonth, level}` per cell, Monday-aligned: `level` is `peak`, `active`, `none`, or `blank` for a filler cell whose `dayOfMonth` is null. Steps are placed on the climber's own calendar day (their newest device's time zone, Chicago by default); a climb whose local date falls outside the UTC window is placed on the nearest day inside it |
 | `inactive` | map or null | Set only for `inactive`; the fields below |
 | `inactive.gapCount` | int | Whole weeks (weekly) or months (monthly) since the last climb, at least 1, measured when the recap was composed |
 | `inactive.lastClimbAt` | timestamp or null | When the latest workout that started before the period closed began; null when none is found |

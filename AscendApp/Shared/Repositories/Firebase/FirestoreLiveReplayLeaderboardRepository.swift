@@ -103,6 +103,23 @@ final class FirestoreLiveReplayLeaderboardRepository: LiveReplayLeaderboardRepos
         return counts
     }
 
+    func fetchLiveClimbFirstAscents() async throws -> [String: LiveReplayFirstAscent] {
+        let snapshot = try await db
+            .collection("live_replay_leaderboards")
+            .whereField("contextType", isEqualTo: LiveReplayLeaderboardContextType.liveClimb.rawValue)
+            .getServerDocuments()
+
+        var firstAscents: [String: LiveReplayFirstAscent] = [:]
+        for document in snapshot.documents {
+            // Keyed by document id, the same key `fetchSummary` reads a board by, so a caller
+            // that used to read one board per climb finds each climb's board by `contextKey`.
+            if let firstAscent = firstAscentValue(in: document.data()) {
+                firstAscents[document.documentID] = firstAscent
+            }
+        }
+        return firstAscents
+    }
+
     func fetchSummary(
         context: LiveReplayLeaderboardContext
     ) async throws -> LiveReplayLeaderboardSummary {

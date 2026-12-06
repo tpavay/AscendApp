@@ -4,7 +4,6 @@ import SwiftUI
 struct OtherUserProfileView: View {
     @Environment(AuthenticationViewModel.self) private var authVM
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
     @Environment(ModerationStore.self) private var moderationStore
     @Query(sort: \Workout.date, order: .reverse) private var viewerWorkouts: [Workout]
     @Query(sort: \ClimbAttempt.startedAt, order: .reverse) private var viewerClimbAttempts: [ClimbAttempt]
@@ -75,10 +74,17 @@ struct OtherUserProfileView: View {
         )
     }
 
-    private var taskKey: String {
-        let latestWorkout = viewerWorkouts.first?.lastModifiedAt.timeIntervalSince1970 ?? 0
-        let latestAttempt = viewerClimbAttempts.first?.startedAt.timeIntervalSince1970 ?? 0
-        return "\(userId)-\(viewerWorkouts.count)-\(viewerClimbAttempts.count)-\(latestWorkout)-\(latestAttempt)-\(catalogRevision)"
+    /// Keyed on who is looking and who is looked at, never on the viewer's workouts: a background
+    /// sync or Health import rewriting the newest workout would otherwise cancel and restart every
+    /// network read on this screen.
+    private var viewerSupportKey: String {
+        "comparison-viewer-\(authVM.user?.uid ?? "")"
+    }
+
+    /// The catalogue is the one local input that changes what the other climber's snapshot draws.
+    /// A restart it causes re-derives from what the network already answered.
+    private var otherUserTaskKey: String {
+        "\(userId)-\(catalogRevision)"
     }
 
     private var otherSnapshot: ProfileSnapshot {
@@ -91,7 +97,7 @@ struct OtherUserProfileView: View {
         let isInitialRemoteLoad = viewModel.otherUserSnapshot == nil
         let isInitialViewerIdentityLoad =
             authVM.user != nil && !viewModel.hasLoadedOwnIdentity
-        let comparison = viewModel.comparison ?? ProfileSnapshotBuilder.comparison(viewer: viewer, otherUser: other)
+        let comparison = ProfileSnapshotBuilder.comparison(viewer: viewer, otherUser: other)
         let headToHeadResults = ProfileSnapshotBuilder.headToHeadResults(
             viewer: viewer,
             otherUser: other,
@@ -133,25 +139,23 @@ struct OtherUserProfileView: View {
         }
         .background(ProfileVisualStyle.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: taskKey) {
-            if let user = authVM.user {
-                await viewModel.loadOwnSupport(
-                    userId: user.uid,
-                    displayName: authVM.displayName,
-                    photoURL: authVM.displayPhotoURL,
-                    joinedAt: user.metadata.creationDate,
-                    climbs: climbs,
-                    modelContext: modelContext,
-                    taskKey: "comparison-own-\(taskKey)"
-                )
-            }
-
+        // Two tasks, so the viewer's reads and the other climber's start together.
+        .task(id: viewerSupportKey) {
+            guard let user = authVM.user else { return }
+            await viewModel.loadViewerComparisonSupport(
+                userId: user.uid,
+                displayName: authVM.displayName,
+                photoURL: authVM.displayPhotoURL,
+                joinedAt: user.metadata.creationDate,
+                taskKey: viewerSupportKey
+            )
+        }
+        .task(id: otherUserTaskKey) {
             await viewModel.loadOtherUser(
                 userId: userId,
                 initialIdentity: initialIdentity,
-                viewerSnapshot: viewerSnapshot,
                 climbs: climbs,
-                taskKey: taskKey
+                taskKey: otherUserTaskKey
             )
         }
         .onReceive(NotificationCenter.default.publisher(for: .climbCatalogDidChange)) { _ in

@@ -6,6 +6,13 @@ import {test} from "node:test";
 import {fileURLToPath} from "node:url";
 
 import {
+  EMAIL_PROJECTS,
+  EMAIL_SECRET,
+  EMAIL_TYPES_RECORD_PATH,
+  parseEmailTypes,
+  parseEmailTypesRecord,
+} from "../lib/email-types-guard.mjs";
+import {
   createFunctionsSecretBackend,
   decodeFirestoreValue,
 } from "../lib/functions-secret-backend.mjs";
@@ -40,6 +47,7 @@ import {
 import {
   EXIT,
   readRepositoryInputs,
+  runEmailTypesCheck,
   runPreflight,
   runVerifyDeploy,
 } from "../verify-functions-secrets.mjs";
@@ -87,6 +95,12 @@ const V4 = revenueCatConfig([
   "ascend_yearly_welcome",
   PROMO,
 ]);
+
+// The email config as production's record describes it.
+function emailConfig(enabledEmailTypes) {
+  return JSON.stringify({...SECRET_VALUES, enabledEmailTypes});
+}
+const PRODUCTION_EMAIL = emailConfig(["drop_announcement"]);
 
 const repository = readRepositoryInputs(REPO_ROOT);
 
@@ -154,6 +168,11 @@ function fakeBackend({
   const fail = () => {
     if (failWith) throw failWith;
   };
+  const versions = {
+    [`${EMAIL_SECRET}@1`]: PRODUCTION_EMAIL,
+    [`${EMAIL_SECRET}@2`]: PRODUCTION_EMAIL,
+    ...payloads,
+  };
   return {
     accessed: [],
     async latestSecretVersion(secret) {
@@ -163,7 +182,7 @@ function fakeBackend({
     async accessSecretVersion(secret, version) {
       fail();
       this.accessed.push(`${secret}@${version}`);
-      const payload = payloads[`${secret}@${version}`];
+      const payload = versions[`${secret}@${version}`];
       if (payload === undefined) throw new Error(`no ${secret}@${version}`);
       return payload;
     },
@@ -1146,6 +1165,117 @@ test("a read that could not run is 'could not verify', never a pass", async () =
 });
 
 // ---------------------------------------------------------------------------
+// Enabled email types
+// ---------------------------------------------------------------------------
+
+const DEV = "ascend-f2e4f";
+
+test("the record names every project's enabled email types, from types the source declares", () => {
+  const known = parseEmailTypes(repository.emailTypesSource);
+  assert.ok(known.includes("weekly_recap_active"));
+  const record = parseEmailTypesRecord(repository.emailTypesRecordText, known);
+
+  const projects = JSON.parse(readFileSync(join(REPO_ROOT, ".firebaserc"), "utf8")).projects;
+  assert.deepEqual(Object.keys(record).sort(), [...new Set(Object.values(projects))].sort());
+  assert.deepEqual([...EMAIL_PROJECTS].sort(), Object.keys(record).sort());
+});
+
+test("a record that misses a project, misspells a type or repeats one is refused", () => {
+  const known = ["birthday", "drop_announcement"];
+  const record = {[DEV]: "all", [STAGING]: "all", [PRODUCTION]: ["drop_announcement"]};
+  assert.deepEqual(parseEmailTypesRecord(JSON.stringify(record), known), record);
+
+  for (const [broken, message] of [
+    [{[DEV]: "all", [STAGING]: "all"}, /must record exactly/],
+    [{...record, [PRODUCTION]: ["drop_anouncement"]}, /must be "all" or a list/],
+    [{...record, [PRODUCTION]: "none"}, /must be "all" or a list/],
+    [{...record, [PRODUCTION]: ["birthday", "birthday"]}, /lists a type twice/],
+  ]) {
+    assert.throws(() => parseEmailTypesRecord(JSON.stringify(broken), known), message);
+  }
+  assert.throws(() => parseEmailTypes("export const OTHER = 1;"), /no longer declares EMAIL_TYPES/);
+});
+
+async function preflightWithEmail(payload) {
+  const capture = capturingLog();
+  const exitCode = await runPreflight({
+    projectId: PRODUCTION,
+    backend: fakeBackend({payloads: {
+      [`${REVENUECAT_SECRET}@4`]: V4,
+      ...(payload === undefined ? {} : {[`${EMAIL_SECRET}@1`]: payload}),
+    }}),
+    repository: {
+      ...repository,
+      manifestText: manifestWith(PRODUCTION, {[REVENUECAT_SECRET]: 4, [EMAIL_SECRET]: 1}),
+    },
+    now: () => NOW,
+    log: capture.log,
+  });
+  assertNoSecretValues(capture.text());
+  return {exitCode, capture};
+}
+
+test("a pinned email config that delivers an unrecorded type stops the deploy", async () => {
+  const {exitCode, capture} = await preflightWithEmail(
+    emailConfig(["drop_announcement", "weekly_recap_active"])
+  );
+
+  assert.equal(exitCode, EXIT.unsafe);
+  assert.match(
+    capture.errors()[0],
+    new RegExp(
+      `version 1 in ${PRODUCTION} delivers weekly_recap_active, drop_announcement, but ` +
+        `${EMAIL_TYPES_RECORD_PATH} records drop_announcement\.`
+    )
+  );
+});
+
+test("an email config switched to every type, or with no readable list, stops the deploy", async () => {
+  for (const [payload, message] of [
+    [emailConfig("all"), /delivers every type, but/],
+    [emailConfig(undefined), /has no readable enabledEmailTypes/],
+    ["not json", /has no readable enabledEmailTypes/],
+  ]) {
+    const {exitCode, capture} = await preflightWithEmail(payload);
+    assert.equal(exitCode, EXIT.unsafe, payload);
+    assert.match(capture.errors()[0], message);
+  }
+});
+
+test("a name the source does not declare is counted, never quoted", async () => {
+  const {exitCode, capture} = await preflightWithEmail(
+    emailConfig(["drop_announcement", SECRET_VALUES.apiKey])
+  );
+
+  assert.equal(exitCode, EXIT.unsafe);
+  assert.match(capture.errors()[0], /drop_announcement, 1 name\(s\) this commit does not declare/);
+});
+
+function devBackend(enabledEmailTypes, {bound = true} = {}) {
+  return fakeBackend({
+    payloads: {[`${EMAIL_SECRET}@6`]: emailConfig(enabledEmailTypes)},
+    functions: bound ? [functionResource("processEmailJobs", {[EMAIL_SECRET]: 6})] : [],
+  });
+}
+
+test("the dev check reads what the deployed functions are bound to", async () => {
+  for (const [backend, expected] of [
+    [devBackend("all"), EXIT.safe],
+    [devBackend(["birthday"]), EXIT.unsafe],
+    [devBackend("all", {bound: false}), EXIT.unverified],
+    [fakeBackend({failWith: new Error("HTTP 503")}), EXIT.unverified],
+  ]) {
+    const capture = capturingLog();
+    assert.equal(
+      await runEmailTypesCheck({projectId: DEV, backend, repository, log: capture.log}),
+      expected,
+      capture.text()
+    );
+    assertNoSecretValues(capture.text());
+  }
+});
+
+// ---------------------------------------------------------------------------
 // The REST layer
 // ---------------------------------------------------------------------------
 
@@ -1517,6 +1647,10 @@ test("a daily read-only check reports a secret drift before the next deploy trip
   const steps = jobSteps(lines, "report");
   for (const project of Object.keys(GUARDED_PROJECTS)) {
     const command = `node scripts/verify-functions-secrets.mjs preflight --project ${project}`;
+    assertUnconditionalGuard(steps.find((step) => step.run === command), command);
+  }
+  for (const project of EMAIL_PROJECTS.filter((id) => !Object.hasOwn(GUARDED_PROJECTS, id))) {
+    const command = `node scripts/verify-functions-secrets.mjs email-types --project ${project}`;
     assertUnconditionalGuard(steps.find((step) => step.run === command), command);
   }
   for (const step of steps) {

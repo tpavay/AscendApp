@@ -202,6 +202,13 @@
           StepAccuracyRawCaptureRetentionPolicy and
           StepAccuracyRawCaptureStorageRepository.
 
+          Also covers an imported climb's provenance in the private workout
+          backup (Workout.sourceMetadata): the identifier and name of the app
+          that wrote the Apple Health workout (never a watch's or phone's own
+          name), which read produced its steps, and the count a one-time
+          recalculation replaced. Diagnosis only: never shown to another user
+          and never sent to analytics (docs/apple-health-import.md).
+
           The routine backup is private to its owner - readable only by the
           signed-in climber, never published to any surface another user can see
           - so it adds no purpose beyond App Functionality.

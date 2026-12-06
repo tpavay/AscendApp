@@ -18,12 +18,16 @@ import {
   formatMonthlyPeriodLabel,
   formatRecapPeriodLabel,
   formatWeeklyPeriodLabel,
+  isInactiveEmailDue,
   monthsSince,
   parseStoredRecap,
   pickSuggestedClimb,
   planRecapCohorts,
   rankActiveCohort,
   percentileBand,
+  recapDayKey,
+  recapLink,
+  sharesSendDayWithMonthly,
   shouldAwaitFinalization,
   weeksSince,
   type StoredRecapActive,
@@ -52,35 +56,117 @@ test("recap dedupe keys are namespaced by cadence, period, and user", () => {
   );
 });
 
-test("the rank badge is Top 10 for any achievement rank 1-10", () => {
-  assert.deepEqual(buildRankBadge(1), {
-    detail: "globally",
-    id: "top10",
-    label: "Top 10",
-  });
-  assert.deepEqual(buildRankBadge(3), {
-    detail: "globally",
-    id: "top10",
-    label: "Top 10",
-  });
-  assert.deepEqual(buildRankBadge(10), {
-    detail: "globally",
-    id: "top10",
-    label: "Top 10",
-  });
+test("the rank badge is Top 10 only with at least 20 climbers ranked", () => {
+  const top10 = {id: "top10", label: "Top 10"};
+  assert.deepEqual(buildRankBadge(1, 20), top10);
+  assert.deepEqual(buildRankBadge(10, 20), top10);
+  assert.deepEqual(buildRankBadge(3, 500), top10);
+
+  assert.equal(buildRankBadge(1, 1), undefined);
+  assert.equal(buildRankBadge(3, 4), undefined);
+  assert.equal(buildRankBadge(7, 8), undefined);
+  assert.equal(buildRankBadge(1, 19), undefined);
 });
 
-test("the rank badge is Top 100 for an achievement rank 11-100", () => {
-  assert.deepEqual(buildRankBadge(11), {
-    detail: "globally",
-    id: "top100",
-    label: "Top 100",
-  });
-  assert.deepEqual(buildRankBadge(100), {
-    detail: "globally",
-    id: "top100",
-    label: "Top 100",
-  });
+test("the rank badge is Top 100 only with at least 200 climbers ranked", () => {
+  const top100 = {id: "top100", label: "Top 100"};
+  assert.deepEqual(buildRankBadge(11, 200), top100);
+  assert.deepEqual(buildRankBadge(100, 200), top100);
+
+  assert.equal(buildRankBadge(11, 199), undefined);
+  assert.equal(buildRankBadge(100, 150), undefined);
+  assert.equal(buildRankBadge(101, 5000), undefined);
+});
+
+test("both cadences' buttons open the app through a tagged /go link", () => {
+  assert.equal(
+    recapLink("weekly"),
+    "https://ascendstepper.com/go?src=email-weekly-recap"
+  );
+  assert.equal(
+    recapLink("monthly"),
+    "https://ascendstepper.com/go?src=email-monthly-recap"
+  );
+});
+
+test("We missed you goes out at 1, 2 and 4 weeks, then never", () => {
+  const lastClimbAt = admin.firestore.Timestamp.fromMillis(0);
+  const due = Array.from({length: 60}, (_, index) => index + 1)
+    .filter((gapCount) =>
+      isInactiveEmailDue("weekly", {gapCount, lastClimbAt}));
+  assert.deepEqual(due, [1, 2, 4]);
+});
+
+test("We missed you goes out at 1, 2 and 3 months, then never", () => {
+  const lastClimbAt = admin.firestore.Timestamp.fromMillis(0);
+  const due = Array.from({length: 60}, (_, index) => index + 1)
+    .filter((gapCount) =>
+      isInactiveEmailDue("monthly", {gapCount, lastClimbAt}));
+  assert.deepEqual(due, [1, 2, 3]);
+});
+
+test("a gap with no last climb behind it is never emailed", () => {
+  // It would read one week every Monday and never reach the end of the cap.
+  assert.equal(
+    isInactiveEmailDue("weekly", {gapCount: 1, lastClimbAt: null}),
+    false
+  );
+});
+
+test("only a week ending on the 1st shares its send day with a monthly", () => {
+  const weeksEndingOnTheFirst: string[] = [];
+  for (
+    let monday = Date.parse("2027-01-04T13:00:00Z");
+    monday < Date.parse("2028-01-01T00:00:00Z");
+    monday += 7 * 86400000
+  ) {
+    const period = previousPeriod("weekly", new Date(monday));
+    if (sharesSendDayWithMonthly(period)) {
+      weeksEndingOnTheFirst.push(period.endAt.toISOString().slice(0, 10));
+    }
+  }
+  assert.deepEqual(
+    weeksEndingOnTheFirst,
+    ["2027-02-01", "2027-03-01", "2027-11-01"]
+  );
+  assert.equal(
+    sharesSendDayWithMonthly(
+      previousPeriod("monthly", new Date("2027-02-01T13:00:00Z"))
+    ),
+    false
+  );
+});
+
+test("a climb is drawn on its day on the climber's own clock", () => {
+  // closedWeek runs Monday Sep 14 to Sunday Sep 20, in UTC.
+  const lateTuesdayInChicago = new Date("2026-09-16T03:30:00Z");
+  assert.equal(
+    recapDayKey(lateTuesdayInChicago, "America/Chicago", closedWeek),
+    "2026-09-15"
+  );
+  assert.equal(
+    recapDayKey(lateTuesdayInChicago, "Asia/Tokyo", closedWeek),
+    "2026-09-16"
+  );
+  assert.equal(
+    recapDayKey(lateTuesdayInChicago, "UTC", closedWeek),
+    "2026-09-16"
+  );
+});
+
+test("a local date outside the period keeps the nearest day inside it", () => {
+  assert.equal(
+    recapDayKey(closedWeek.startAt, "America/Los_Angeles", closedWeek),
+    "2026-09-14"
+  );
+  assert.equal(
+    recapDayKey(
+      new Date(closedWeek.endAt.getTime() - 1),
+      "Pacific/Auckland",
+      closedWeek
+    ),
+    "2026-09-20"
+  );
 });
 
 const landmarkNames = new Map([
@@ -620,10 +706,10 @@ test("the active email is derived from the stored recap alone", () => {
     calendar: buildCalendarCells(closedWeek, new Map()),
     climbsCompleted: 4,
     climbsDelta: {direction: "up", label: "vs last week", value: "2"},
-    ctaUrl: "https://apps.apple.com/app/id6757202987",
+    ctaUrl: "https://ascendstepper.com/go?src=email-weekly-recap",
     currentStreakWeeks: 3,
     earnedBadges: [
-      {detail: "globally", id: "top10", label: "Top 10"},
+      {id: "top10", label: "Top 10"},
       {detail: "Eiffel Tower", id: "first-ascent", label: "First Ascent"},
     ],
     fieldSize: 40,
@@ -636,6 +722,18 @@ test("the active email is derived from the stored recap alone", () => {
     totalFloors: 120,
     totalSteps: 6000,
   });
+});
+
+test("a rank among too few climbers earns no badge in the email", () => {
+  const payload = buildActiveRecapEmailPayload(
+    "weekly",
+    "Sep 21-27, 2026",
+    storedActive({awardRank: 7, climberCount: 8, firstAscents: [], rank: 7})
+  );
+
+  assert.deepEqual(payload.earnedBadges, []);
+  assert.equal(payload.rank, 7);
+  assert.equal(payload.fieldSize, 8);
 });
 
 test("a stored field of one is a field of one in the email", () => {
@@ -723,7 +821,7 @@ test("an inactive recap with no workout found measures from the period", () => {
 
 test("the inactive email is derived from the stored recap alone", () => {
   assert.deepEqual(
-    buildInactiveRecapEmailPayload("Sep 21-27, 2026", {
+    buildInactiveRecapEmailPayload("weekly", "Sep 21-27, 2026", {
       firstAscentsHeld: ["Eiffel Tower", "Burj Khalifa"],
       gapCount: 5,
       lastClimbAt: null,
@@ -731,7 +829,7 @@ test("the inactive email is derived from the stored recap alone", () => {
       suggestedClimbName: "Short Climb",
     }),
     {
-      ctaUrl: "https://apps.apple.com/app/id6757202987",
+      ctaUrl: "https://ascendstepper.com/go?src=email-weekly-recap",
       earnedBadges: [{
         detail: "Eiffel Tower, Burj Khalifa",
         id: "first-ascent",
@@ -743,15 +841,21 @@ test("the inactive email is derived from the stored recap alone", () => {
       suggestedClimbName: "Short Climb",
     }
   );
-  assert.equal(
-    buildInactiveRecapEmailPayload("Sep 21-27, 2026", {
+  const monthly = buildInactiveRecapEmailPayload(
+    "monthly",
+    "September 2026",
+    {
       firstAscentsHeld: [],
       gapCount: 1,
       lastClimbAt: null,
       suggestedClimbId: null,
       suggestedClimbName: null,
-    }).suggestedClimbName,
-    undefined
+    }
+  );
+  assert.equal(monthly.suggestedClimbName, undefined);
+  assert.equal(
+    monthly.ctaUrl,
+    "https://ascendstepper.com/go?src=email-monthly-recap"
   );
 });
 

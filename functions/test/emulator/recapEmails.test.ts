@@ -46,7 +46,10 @@ const PROJECT_ID = "demo-ascend-leaderboard-derivation";
 const EMAIL_JOBS = "email_jobs";
 const LEADERBOARD_STATS = "leaderboard_stats";
 const LIVE_REPLAY_LEADERBOARDS = "live_replay_leaderboards";
-const APP_STORE_URL = "https://apps.apple.com/app/id6757202987";
+const WEEKLY_CTA_URL =
+  "https://ascendstepper.com/go?src=email-weekly-recap";
+const MONTHLY_CTA_URL =
+  "https://ascendstepper.com/go?src=email-monthly-recap";
 
 // Fixed instants so every test seeds and asserts against the same closed
 // week, regardless of when the suite runs: compose at 00:30 UTC on the
@@ -55,6 +58,11 @@ const composeNow = new Date("2026-09-28T00:30:00Z");
 const now = new Date("2026-09-28T13:00:00Z");
 const closedWeek = previousPeriod("weekly", now);
 const previousWeek = previousPeriod("weekly", closedWeek.startAt);
+const lastDormantClimbAt =
+  new Date(closedWeek.startAt.getTime() - 2 * 86400000);
+// A Monday that is also the 1st.
+const monthFirstComposeNow = new Date("2027-02-01T00:30:00Z");
+const monthFirstSendNow = new Date("2027-02-01T13:00:00Z");
 
 let db: admin.firestore.Firestore;
 let emulatorFetch: typeof fetch;
@@ -175,7 +183,7 @@ test(
     assert.equal(payload.climbsCompleted, 2);
     assert.equal(payload.totalSteps, 8000);
     assert.equal(payload.totalFloors, 200);
-    assert.equal(payload.ctaUrl, APP_STORE_URL);
+    assert.equal(payload.ctaUrl, WEEKLY_CTA_URL);
     assert.deepEqual(
       [...payload.landmarksFinished].sort(),
       ["Eiffel Tower", "Short Climb"]
@@ -286,10 +294,11 @@ test(
       totalWorkouts: 3,
     });
     await seedAchievement("exact-1", "weekly", closedWeek.key, 2);
+    // Midday UTC, so Thursday on the default Chicago clock too.
     const workoutId = await seedCompletedLandmarkWorkout(
       "exact-1",
       "eiffel",
-      addDays(closedWeek.startAt, 3)
+      addDays(closedWeek.startAt, 3.5)
     );
     await seedFirstAscent("exact-1", "eiffel", {
       claimedAt: addDays(closedWeek.startAt, 3),
@@ -309,10 +318,9 @@ test(
         level: offset === 3 ? "peak" : "none",
       })),
       climbsCompleted: 3,
-      ctaUrl: APP_STORE_URL,
+      ctaUrl: WEEKLY_CTA_URL,
       currentStreakWeeks: 2,
       earnedBadges: [
-        {detail: "globally", id: "top10", label: "Top 10"},
         {detail: "Eiffel Tower", id: "first-ascent", label: "First Ascent"},
       ],
       // Second of two is the bottom half: the rank stands, with no band.
@@ -390,10 +398,10 @@ test(
 );
 
 test(
-  "a climber with history but nothing this week gets a gentle nudge to the App Store",
+  "a climber with history but nothing this week gets a gentle nudge back",
   async () => {
     await seedUser("dormant-1", "dormant@example.com");
-    await seedAllTimeStats("dormant-1");
+    await seedDormantClimber("dormant-1");
 
     await composeAndSend();
 
@@ -405,7 +413,7 @@ test(
     const payload = job.payload as RecapInactivePayload;
     // The shortest available climb - the most approachable comeback pick.
     assert.equal(payload.suggestedClimbName, "Short Climb");
-    assert.equal(payload.ctaUrl, APP_STORE_URL);
+    assert.equal(payload.ctaUrl, WEEKLY_CTA_URL);
     assert.deepEqual(payload.firstAscents, []);
     assert.ok(payload.gapCount >= 1);
   }
@@ -416,9 +424,9 @@ test(
   async () => {
     await seedUser("dormant-2", "dormant2@example.com");
     // A demographics edit restamped the all-time row yesterday, but the
-    // last climb was 3 weeks before `now` (2026-09-28).
+    // last climb was 2 weeks before `now` (2026-09-28).
     await seedAllTimeStats("dormant-2", addDays(now, -1));
-    await seedCompletedLandmarkWorkout("dormant-2", "eiffel", addDays(now, -21));
+    await seedCompletedLandmarkWorkout("dormant-2", "eiffel", addDays(now, -14));
 
     await composeAndSend();
 
@@ -426,17 +434,99 @@ test(
       buildRecapDedupeKey("weekly", closedWeek.key, "dormant-2")
     );
     const payload = job.payload as RecapInactivePayload;
-    assert.equal(payload.gapCount, 3);
+    assert.equal(payload.gapCount, 2);
 
     const recap = await readRecap("dormant-2");
     assert.equal(recap.variant, "inactive");
     assert.equal(recap.active, null);
     const inactive = recap.inactive as Record<string, unknown>;
-    assert.equal(inactive.gapCount, 3);
+    assert.equal(inactive.gapCount, 2);
     assert.equal(
       (inactive.lastClimbAt as admin.firestore.Timestamp).toMillis(),
-      addDays(now, -21).getTime()
+      addDays(now, -14).getTime()
     );
+  }
+);
+
+test(
+  "a gap past the cap keeps its recap in the app and sends no email",
+  async () => {
+    await seedUser("long-gone-1", "longgone@example.com");
+    await seedAllTimeStats("long-gone-1");
+    await seedCompletedLandmarkWorkout("long-gone-1", "eiffel", addDays(now, -21));
+
+    const {send: summary} = await composeAndSend();
+
+    const inactive = (await readRecap("long-gone-1")).inactive as
+      Record<string, unknown>;
+    assert.equal(inactive.gapCount, 3);
+    assert.equal(summary.skippedGapCap, 1);
+    assert.equal(summary.queued, 0);
+    assert.equal((await db.collection(EMAIL_JOBS).get()).size, 0);
+  }
+);
+
+test(
+  "on a Monday that is the 1st a climber is emailed the month, not the week",
+  async () => {
+    const {sendWeek, month} = await seedMondayFirst("both-1");
+
+    await runRecapCompose("monthly", monthFirstComposeNow);
+    const weekly = await runRecapSend("weekly", monthFirstSendNow);
+    const monthly = await runRecapSend("monthly", monthFirstSendNow);
+
+    assert.equal(weekly.skippedForMonthly, 1);
+    assert.equal(weekly.queued, 0);
+    assert.equal(monthly.queued, 1);
+    const jobs = await db.collection(EMAIL_JOBS).get();
+    assert.deepEqual(jobs.docs.map((job) => job.get("type")), [
+      "monthly_recap_active",
+    ]);
+    const job = await readJob(
+      buildRecapDedupeKey("monthly", month.key, "both-1")
+    );
+    assert.equal((job.payload as RecapActivePayload).ctaUrl, MONTHLY_CTA_URL);
+    // The week is only held back from email: the app still has it.
+    const weeklyRecap = await readRecap("both-1", "weekly", sendWeek.key);
+    assert.equal(weeklyRecap.variant, "active");
+  }
+);
+
+test(
+  "on a Monday that is the 1st the week is still emailed where the month is not delivered",
+  async () => {
+    const {sendWeek} = await seedMondayFirst("weekly-only-1");
+    await runRecapCompose("monthly", monthFirstComposeNow);
+
+    const configured = process.env.TRANSACTIONAL_EMAIL_CONFIG as string;
+    process.env.TRANSACTIONAL_EMAIL_CONFIG = JSON.stringify({
+      ...JSON.parse(configured),
+      enabledEmailTypes: ["weekly_recap_active", "weekly_recap_inactive"],
+    });
+    try {
+      const weekly = await runRecapSend("weekly", monthFirstSendNow);
+
+      assert.equal(weekly.skippedForMonthly, 0);
+      assert.equal(weekly.queued, 1);
+    } finally {
+      process.env.TRANSACTIONAL_EMAIL_CONFIG = configured;
+    }
+    const job = await readJob(
+      buildRecapDedupeKey("weekly", sendWeek.key, "weekly-only-1")
+    );
+    assert.equal(job.type, "weekly_recap_active");
+  }
+);
+
+test(
+  "on a Monday that is the 1st the week is still emailed when no month was stored",
+  async () => {
+    await seedMondayFirst("no-month-1");
+
+    const weekly = await runRecapSend("weekly", monthFirstSendNow);
+
+    assert.equal(weekly.skippedForMonthly, 0);
+    assert.equal(weekly.queued, 1);
   }
 );
 
@@ -502,7 +592,7 @@ test(
   "a climber's First Ascents are named instead of the generic comeback nudge",
   async () => {
     await seedUser("first-ascender-1", "firstascender@example.com");
-    await seedAllTimeStats("first-ascender-1");
+    await seedDormantClimber("first-ascender-1");
     await seedFirstAscent("first-ascender-1", "eiffel");
 
     await composeAndSend();
@@ -511,7 +601,7 @@ test(
       buildRecapDedupeKey("weekly", closedWeek.key, "first-ascender-1")
     );
     assert.deepEqual(job.payload, {
-      ctaUrl: APP_STORE_URL,
+      ctaUrl: WEEKLY_CTA_URL,
       earnedBadges: [
         {detail: "Eiffel Tower", id: "first-ascent", label: "First Ascent"},
       ],
@@ -525,7 +615,7 @@ test(
     assert.deepEqual(recap.inactive, {
       firstAscentsHeld: ["Eiffel Tower"],
       gapCount: 1,
-      lastClimbAt: null,
+      lastClimbAt: admin.firestore.Timestamp.fromDate(lastDormantClimbAt),
       suggestedClimbId: "short-climb",
       suggestedClimbName: "Short Climb",
     });
@@ -536,7 +626,7 @@ test(
   "Just Climb's global board never reads as a landmark First Ascent",
   async () => {
     await seedUser("first-ascender-2", "firstascender2@example.com");
-    await seedAllTimeStats("first-ascender-2");
+    await seedDormantClimber("first-ascender-2");
     await seedFirstAscent("first-ascender-2", "eiffel");
     await db.collection(LIVE_REPLAY_LEADERBOARDS).doc("just_climb:global").set({
       contextId: "global",
@@ -596,6 +686,7 @@ test(
 test(
   "an achievement earned this period earns the real Top 10 badge, reused from the canonical record",
   async () => {
+    await seedOtherClimbers(19);
     await seedUser("achiever-1", "achiever@example.com");
     await seedWeeklyStats("achiever-1", closedWeek, {
       totalFloors: 5,
@@ -611,7 +702,7 @@ test(
     );
     const payload = job.payload as RecapActivePayload;
     assert.deepEqual(payload.earnedBadges, [
-      {detail: "globally", id: "top10", label: "Top 10"},
+      {id: "top10", label: "Top 10"},
     ]);
   }
 );
@@ -619,6 +710,7 @@ test(
 test(
   "an achievement rank outside the top 10 earns the Top 100 badge instead",
   async () => {
+    await seedOtherClimbers(199);
     await seedUser("achiever-2", "achiever2@example.com");
     await seedWeeklyStats("achiever-2", closedWeek, {
       totalFloors: 5,
@@ -634,8 +726,66 @@ test(
     );
     const payload = job.payload as RecapActivePayload;
     assert.deepEqual(payload.earnedBadges, [
-      {detail: "globally", id: "top100", label: "Top 100"},
+      {id: "top100", label: "Top 100"},
     ]);
+  }
+);
+
+test(
+  "a top 10 rank among too few climbers is stored but earns no badge",
+  async () => {
+    await seedOtherClimbers(18);
+    await seedUser("small-field-1", "smallfield@example.com");
+    await seedWeeklyStats("small-field-1", closedWeek, {
+      totalFloors: 5,
+      totalSteps: 100,
+      totalWorkouts: 1,
+    });
+    await seedAchievement("small-field-1", "weekly", closedWeek.key, 7);
+
+    await composeAndSend();
+
+    const job = await readJob(
+      buildRecapDedupeKey("weekly", closedWeek.key, "small-field-1")
+    );
+    assert.deepEqual((job.payload as RecapActivePayload).earnedBadges, []);
+    const active = (await readRecap("small-field-1")).active as
+      Record<string, unknown>;
+    assert.equal(active.awardRank, 7);
+    assert.equal(active.climberCount, 19);
+  }
+);
+
+test(
+  "the calendar draws each climb on the climber's own day",
+  async () => {
+    await seedUser("auckland-1", "auckland@example.com");
+    await db.doc("users/auckland-1/notification_devices/device-1").set({
+      lastSeenAt: admin.firestore.Timestamp.fromDate(now),
+      timeZone: "Pacific/Auckland",
+    });
+    await seedWeeklyStats("auckland-1", closedWeek, {
+      totalFloors: 10,
+      totalSteps: 1200,
+      totalWorkouts: 1,
+    });
+    // Tuesday 20:00 UTC is Wednesday morning in Auckland.
+    await seedCompletedLandmarkWorkout(
+      "auckland-1",
+      "eiffel",
+      new Date(closedWeek.startAt.getTime() + 44 * 60 * 60 * 1000)
+    );
+
+    await composeAndSend();
+
+    const job = await readJob(
+      buildRecapDedupeKey("weekly", closedWeek.key, "auckland-1")
+    );
+    const payload = job.payload as RecapActivePayload;
+    assert.deepEqual(
+      payload.calendar.map((cell) => cell.level),
+      ["none", "none", "peak", "none", "none", "none", "none"]
+    );
   }
 );
 
@@ -947,7 +1097,7 @@ test(
       totalSteps: 900,
       totalWorkouts: 1,
     });
-    await seedAllTimeStats("no-email-2");
+    await seedDormantClimber("no-email-2");
 
     const {send} = await composeAndSend();
 
@@ -1192,7 +1342,7 @@ test(
   "re-composing only turns an inactive recap active, and never resets seenAt",
   async () => {
     await seedUser("seen-1", "seen@example.com");
-    await seedAllTimeStats("seen-1");
+    await seedDormantClimber("seen-1");
 
     const first = await runRecapCompose("weekly", composeNow);
     assert.equal(first.composed, 1);
@@ -1245,7 +1395,7 @@ test(
   "a late-synced climb never earns a second recap for the same closed week",
   async () => {
     await seedUser("late-1", "late@example.com");
-    await seedAllTimeStats("late-1");
+    await seedDormantClimber("late-1");
 
     const first = await composeAndSend();
     await seedWeeklyStats("late-1", closedWeek, {
@@ -1298,6 +1448,7 @@ test(
     );
     assert.equal(job.type, "monthly_recap_active");
     const payload = job.payload as RecapActivePayload;
+    assert.equal(payload.ctaUrl, MONTHLY_CTA_URL);
     assert.equal(payload.periodLabel, "August 2026");
     assert.equal(payload.currentStreakWeeks, undefined);
     assert.equal(payload.totalSteps, 12000);
@@ -1495,6 +1646,54 @@ async function seedPeriodStats(
     ...totals,
     userId: uid,
   });
+}
+
+/**
+ * Seeds other climbers ranked in the closed week, so a rank has a number of
+ * climbers behind it.
+ * @param {number} count - How many
+ * @return {Promise<void>}
+ */
+async function seedOtherClimbers(count: number): Promise<void> {
+  await Promise.all(Array.from({length: count}, (_, index) =>
+    seedWeeklyStats(`other-${index}`, closedWeek, {
+      totalFloors: 1,
+      totalSteps: 10,
+      totalWorkouts: 1,
+    })));
+}
+
+/**
+ * Seeds a climber active in the week that closed on Monday 2027-02-01, and
+ * so in January, with both periods finalized.
+ * @param {string} uid - Firebase Auth user ID
+ * @return {Promise<{sendWeek: ReturnType<typeof previousPeriod>,
+ *   month: ReturnType<typeof previousPeriod>}>} The two closed periods
+ */
+async function seedMondayFirst(uid: string): Promise<{
+  sendWeek: ReturnType<typeof previousPeriod>;
+  month: ReturnType<typeof previousPeriod>;
+}> {
+  const sendWeek = previousPeriod("weekly", monthFirstSendNow);
+  const month = previousPeriod("monthly", monthFirstSendNow);
+  await seedFinalizedPeriod("weekly", sendWeek);
+  await seedFinalizedPeriod("monthly", month);
+  await seedUser(uid, `${uid}@example.com`);
+  const totals = {totalFloors: 40, totalSteps: 2400, totalWorkouts: 1};
+  await seedWeeklyStats(uid, sendWeek, totals);
+  await seedPeriodStats(uid, "monthly", month, totals);
+  return {month, sendWeek};
+}
+
+/**
+ * Seeds a climber who has climbed before but not in the closed week, with
+ * the workout their gap is measured from: a one-week gap at compose.
+ * @param {string} uid - Firebase Auth user ID
+ * @return {Promise<void>}
+ */
+async function seedDormantClimber(uid: string): Promise<void> {
+  await seedAllTimeStats(uid);
+  await seedCompletedLandmarkWorkout(uid, "eiffel", lastDormantClimbAt);
 }
 
 /**

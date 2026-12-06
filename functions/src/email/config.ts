@@ -16,6 +16,19 @@ export const DEFAULT_MARKETING_WEBSITE_URL = "https://ascendstepper.com";
  * project the sweep happens to run in.
  */
 export const APP_STORE_URL = "https://apps.apple.com/app/id6757202987";
+/**
+ * The link a lifecycle email's button carries: the site's `/go` page, which
+ * iOS hands to Ascend, tagged by email (`docs/universal-links.md`).
+ *
+ * Production in every environment, like `APP_STORE_URL`: the app claims only
+ * the production domain, and only its App Store build answers `/go`.
+ * @param {string} source - The `src` tag, one `GoLink.Source` registers
+ * @return {string} The tagged link
+ */
+export function goLinkURL(source: string): string {
+  return `${DEFAULT_MARKETING_WEBSITE_URL}/go?src=${source}`;
+}
+
 export const DEFAULT_TRANSACTIONAL_REPLY_TO_EMAIL =
   "support@ascendstepper.com";
 export const MIN_UNSUBSCRIBE_SIGNING_KEY_LENGTH = 32;

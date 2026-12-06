@@ -160,6 +160,7 @@ struct CompletedClimbRankFreezeTests {
 
 private actor CountingCompletionSnapshotRepository: LiveReplayLeaderboardRepository {
     func fetchLiveClimbCompletedClimberCounts() async throws -> [String: Int] { [:] }
+    func fetchLiveClimbFirstAscents() async throws -> [String: LiveReplayFirstAscent] { [:] }
 
     private(set) var fetchCount = 0
     private(set) var fetchWindowCount = 0

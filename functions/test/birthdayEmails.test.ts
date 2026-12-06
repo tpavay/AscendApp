@@ -157,13 +157,13 @@ test("the email is plain text on the recap structure, with no age, box or label"
     const bodyRow = rendered.html.split("<tr>")
       .find((row) => row.includes("<h1")) ?? "";
     assert.doesNotMatch(bodyRow, /text-align:center/);
-    assert.match(bodyRow, /padding:40px 30px 34px;/);
+    assert.match(bodyRow, /padding:40px 20px 34px;/);
     assert.match(bodyRow, /<h1 style="margin:0 0 18px;font-size:34px;/);
 
     // The button sits in its own centered row, the same markup the active
     // recap ends its body with.
     const ctaRow = (html: string): string | undefined => html.match(
-      /<tr><td style="padding:0 30px 40px;text-align:center;"><a [^]*?<\/a><\/td><\/tr>/
+      /<tr><td style="padding:0 20px 40px;text-align:center;"><a [^]*?<\/a><\/td><\/tr>/
     )?.[0];
     const active = renderWeeklyRecapActiveEmail({
       calendar: [],

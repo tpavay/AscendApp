@@ -84,8 +84,9 @@ enum HealthWorkoutImportState: String, CaseIterable, Sendable {
     /// The climber declined it, or removed the climb it became. Never imports again, in either
     /// mode.
     case skipped
-    /// An Ascend live climb already covers this workout's window, so it is not a second climb.
-    /// Terminal: the live climb is the climb, and this workout is never imported, never merged
-    /// into it and never put in front of the climber. Kept out of Imports and out of every count.
+    /// This workout is a session Ascend already holds - an Ascend live climb covers its window,
+    /// or another climb is the same session (`SessionDedupe`) - so it is not a second climb.
+    /// Terminal: never imported, never merged and never put in front of the climber. Kept out of
+    /// Imports and out of every count. The stored value keeps its first name, so no row changes.
     case overlapsLiveClimb = "overlaps_live_climb"
 }

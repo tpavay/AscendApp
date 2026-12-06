@@ -95,7 +95,10 @@ struct HealthHistory: Equatable, Sendable {
             skipReporter.report(HealthWorkoutSkip(workout, reason: .duration))
         }
         let history = HealthHistory(workouts: found.added)
-        return HealthHistory(workouts: await HealthWorkoutStepRule.resolve(history.workouts, using: reader))
+        let resolved = await HealthWorkoutStepRule.resolve(history.workouts, using: reader)
+        // One record of a session however many Health holds, as the import will file it.
+        let repeats = SessionDedupe.duplicates(in: resolved.map(SessionDedupe.Session.init(snapshot:)))
+        return HealthHistory(workouts: resolved.filter { !repeats.contains($0.uuid.uuidString) })
     }
 }
 
