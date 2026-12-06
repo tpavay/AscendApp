@@ -63,6 +63,8 @@ struct GoLinkTests {
             ("email-paywall-abandoned", .emailPaywallAbandoned),
             ("email-free-week-unused", .emailFreeWeekUnused),
             ("email-trial-reminder", .emailTrialReminder),
+            ("email-weekly-recap", .emailWeeklyRecap),
+            ("email-monthly-recap", .emailMonthlyRecap),
             ("instagram", .instagram),
             ("tiktok", .tiktok),
             ("youtube", .youtube),

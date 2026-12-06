@@ -127,7 +127,7 @@ export interface RecapCalendarCell {
  * (`AscendApp/Resources/Assets.xcassets/Images/LeaderboardTop10`,
  * `LeaderboardTop100`, `FirstAscentBadgeDetailed`, copied email-safe into
  * `web/public/images/badges/`); `detail` carries the landmark name(s) for a
- * First Ascent badge and "globally" for a rank badge.
+ * First Ascent badge, and a rank badge has none.
  */
 export interface RecapEarnedBadge {
   id: "top10" | "top100" | "first-ascent";

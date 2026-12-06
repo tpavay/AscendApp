@@ -44,6 +44,7 @@ import {onSchedule} from "firebase-functions/v2/scheduler";
 import {runWithBoundedConcurrency} from "./concurrency";
 import {cleanFirstName} from "./email/birthday";
 import {resolveClimberTimeZone} from "./email/climberTimeZone";
+import {goLinkURL} from "./email/config";
 import type {DripEmailType} from "./email/dripCopy";
 import {
   dripSuppressionReasonFor,
@@ -94,7 +95,6 @@ export const DRIP_MAX_LATENESS_MS = 6 * HOUR_MS;
 /** A trial reminder that would land inside this window is pointless. */
 export const TRIAL_REMINDER_MIN_LEAD_MS = 2 * HOUR_MS;
 
-const LINK_BASE = "https://ascendstepper.com/go";
 const DRIP_LINK_SOURCES: Record<DripEmailType, string> = {
   drip_free_week_unused: "email-free-week-unused",
   drip_paywall_abandoned: "email-paywall-abandoned",
@@ -187,7 +187,7 @@ export function buildDripDedupeKey(type: DripEmailType, uid: string): string {
  * @return {string} The tagged link
  */
 export function dripLink(type: DripEmailType): string {
-  return `${LINK_BASE}?src=${DRIP_LINK_SOURCES[type]}`;
+  return goLinkURL(DRIP_LINK_SOURCES[type]);
 }
 
 export interface DripSegmentSummary {

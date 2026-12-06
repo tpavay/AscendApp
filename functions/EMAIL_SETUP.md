@@ -42,6 +42,7 @@ See CLAUDE.md, Firebase Hosting, for why these two fail loudly rather than defau
   An unknown or misspelt type name fails the config check.
   An empty list delivers nothing.
   Admin feedback notifications are not gated by it.
+  `functions/enabled-email-types.json` records each project's value, and the secret checks refuse a secret that disagrees with it (`docs/functions-secret-versions.md`, Enabled email types).
 - `environmentLabel` is **required unless `websiteUrl` is the production site** (`https://ascendstepper.com`), and production leaves it out.
   It is 2 to 12 upper case letters or digits: `DEV`, `STAGING`.
   Every message that environment sends is marked in three places: the sender name (`Ascend STAGING`), the subject (`[STAGING] ...`), and a banner at the top of the body and of the plain-text part.

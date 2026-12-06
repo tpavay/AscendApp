@@ -12,6 +12,7 @@
  * Usage:
  *   node scripts/verify-functions-secrets.mjs preflight --project <id> [--snapshot <path>]
  *   node scripts/verify-functions-secrets.mjs verify-deploy --project <id> --snapshot <path>
+ *   node scripts/verify-functions-secrets.mjs email-types --project <id>
  *
  *   preflight       Before any backend change. Fails unless every secret's
  *                   latest version is the one functions/secret-versions.json
@@ -19,12 +20,17 @@
  *                   the deploy will bind keeps every product that grants
  *                   access, and unless it keeps every product a bound
  *                   version allowlists that the commit does not acknowledge
- *                   dropping. With --snapshot it records every live grant and
- *                   the comp ledger for verify-deploy. Read-only.
+ *                   dropping, and unless the latest email config delivers the
+ *                   types functions/enabled-email-types.json records. With
+ *                   --snapshot it records every live grant and the comp
+ *                   ledger for verify-deploy. Read-only.
  *   verify-deploy   After the Functions deploy, before rules. Fails unless
  *                   every function is bound to the pinned versions and every
  *                   grant from the snapshot still exists and is still
  *                   allowlisted. Read-only.
+ *   email-types     Any of the three projects, dev included. Fails unless
+ *                   every email config version a deployed function is bound
+ *                   to delivers the recorded types. Read-only.
  *
  * Honours FIREBASE_TOKEN, matching the deploy steps, and FIREBASE_TOOLS_ROOT.
  * Never prints a secret value: a changed secret is reported by key name only.
@@ -38,6 +44,15 @@ import process from "node:process";
 import {fileURLToPath} from "node:url";
 
 import {annotate} from "./lib/ci-annotations.mjs";
+import {
+  EMAIL_PROJECTS,
+  EMAIL_SECRET,
+  EMAIL_TYPES_RECORD_PATH,
+  EMAIL_TYPES_SOURCE_PATH,
+  evaluateEnabledEmailTypes,
+  parseEmailTypes,
+  parseEmailTypesRecord,
+} from "./lib/email-types-guard.mjs";
 import {createFunctionsSecretBackend} from "./lib/functions-secret-backend.mjs";
 import {
   REVENUECAT_SECRET,
@@ -73,7 +88,7 @@ const FUNCTIONS_SOURCE_DIRECTORY = "functions/src";
 const PBXPROJ_PATH = "AscendApp.xcodeproj/project.pbxproj";
 const MONETIZATION_SOURCE_PATH =
   "AscendApp/Features/Monetization/Models/MonetizationConfiguration.swift";
-const COMMANDS = ["preflight", "verify-deploy"];
+const COMMANDS = ["preflight", "verify-deploy", "email-types"];
 
 /**
  * Runs the command line.
@@ -84,7 +99,11 @@ async function main(argv) {
   let options;
   try {
     options = parseArgs(argv);
-    guardedProject(options.projectId);
+    if (options.command !== "email-types") {
+      guardedProject(options.projectId);
+    } else if (!EMAIL_PROJECTS.includes(options.projectId)) {
+      throw new Error(`"${options.projectId}" has no email record. Use one of: ${EMAIL_PROJECTS.join(", ")}.`);
+    }
   } catch (error) {
     annotate("error", error.message);
     return EXIT.unverified;
@@ -108,7 +127,11 @@ async function main(argv) {
     return EXIT.unverified;
   }
 
-  const run = options.command === "preflight" ? runPreflight : runVerifyDeploy;
+  const run = {
+    preflight: runPreflight,
+    "verify-deploy": runVerifyDeploy,
+    "email-types": runEmailTypesCheck,
+  }[options.command];
   return run({
     projectId: options.projectId,
     backend,
@@ -132,7 +155,7 @@ export async function runPreflight({projectId, backend, repository, snapshotPath
     log.error(error.message);
     return EXIT.unverified;
   }
-  const {declaredSecrets, pins, acknowledgedDrops, floor} = inputs;
+  const {declaredSecrets, pins, acknowledgedDrops, floor, emailTypes} = inputs;
   log.info(`Functions secret preflight for ${projectId}, against ${SECRET_VERSION_MANIFEST_PATH} at this commit.`);
 
   let latest;
@@ -140,6 +163,7 @@ export async function runPreflight({projectId, backend, repository, snapshotPath
   let keyChanges;
   let revenueCatPayload;
   let boundAllowlists;
+  let emailPayload = null;
   let grants;
   let ledger;
   try {
@@ -151,6 +175,9 @@ export async function runPreflight({projectId, backend, repository, snapshotPath
     latest = Object.fromEntries(latestEntries.filter(([, head]) => head !== null));
     bound = boundSecretVersions(functions);
     ({keyChanges, revenueCatPayload, boundAllowlists} = await readKeyChanges({backend, declaredSecrets, latest, bound}));
+    if (latest[EMAIL_SECRET]?.state === "ENABLED") {
+      emailPayload = await backend.accessSecretVersion(EMAIL_SECRET, latest[EMAIL_SECRET].version);
+    }
     [grants, ledger] = await Promise.all([
       backend.listGrants(floor.entitlementId),
       backend.listCompLedger(),
@@ -197,6 +224,18 @@ export async function runPreflight({projectId, backend, repository, snapshotPath
       errors.push(...superset.errors);
       notices.push(...superset.notices);
     }
+  }
+
+  if (emailPayload !== null) {
+    const delivery = evaluateEnabledEmailTypes({
+      projectId,
+      version: latest[EMAIL_SECRET].version,
+      payloadText: emailPayload,
+      recorded: emailTypes.record[projectId],
+      knownTypes: emailTypes.knownTypes,
+    });
+    log.info(delivery.summary);
+    errors.push(...delivery.errors);
   }
 
   for (const notice of notices) {
@@ -321,6 +360,58 @@ export async function runVerifyDeploy({projectId, backend, repository, snapshotP
 }
 
 /**
+ * The email check on its own: does what this project's deployed functions
+ * deliver match the record? The only check dev has, since nothing pins it.
+ * @param {object} input Run input.
+ * @return {Promise<number>} The exit code.
+ */
+export async function runEmailTypesCheck({projectId, backend, repository, log}) {
+  let emailTypes;
+  try {
+    emailTypes = deriveEmailTypes(repository);
+  } catch (error) {
+    log.error(error.message);
+    return EXIT.unverified;
+  }
+  log.info(`Enabled email types for ${projectId}, against ${EMAIL_TYPES_RECORD_PATH} at this commit.`);
+
+  let versions;
+  try {
+    const bindings = boundSecretVersions(await backend.listFunctions())[EMAIL_SECRET] ?? [];
+    versions = await Promise.all(distinctBoundVersions(bindings).map(async (version) =>
+      ({version, payloadText: await backend.accessSecretVersion(EMAIL_SECRET, version)})));
+  } catch (error) {
+    log.error(`Could not read ${projectId}, so nothing is verified: ${error.message}`);
+    return EXIT.unverified;
+  }
+  if (versions.length === 0) {
+    log.error(`No function in ${projectId} is bound to ${EMAIL_SECRET}, so nothing is verified.`);
+    return EXIT.unverified;
+  }
+
+  const errors = [];
+  for (const {version, payloadText} of versions) {
+    const delivery = evaluateEnabledEmailTypes({
+      projectId,
+      version,
+      payloadText,
+      recorded: emailTypes.record[projectId],
+      knownTypes: emailTypes.knownTypes,
+    });
+    log.info(delivery.summary);
+    errors.push(...delivery.errors);
+  }
+  if (errors.length > 0) {
+    for (const error of errors) {
+      log.error(error);
+    }
+    return EXIT.unsafe;
+  }
+  log.info(`${projectId} delivers the email types this commit records.`);
+  return EXIT.safe;
+}
+
+/**
  * Reads the repository files the guard derives its expectations from.
  * @param {string} root Repository root.
  * @return {object} File contents.
@@ -338,7 +429,14 @@ export function readRepositoryInputs(root) {
     functionSources,
     pbxproj: readFileSync(join(root, PBXPROJ_PATH), "utf8"),
     monetizationSource: readFileSync(join(root, MONETIZATION_SOURCE_PATH), "utf8"),
+    emailTypesSource: readFileSync(join(root, EMAIL_TYPES_SOURCE_PATH), "utf8"),
+    emailTypesRecordText: readFileSync(join(root, EMAIL_TYPES_RECORD_PATH), "utf8"),
   };
+}
+
+function deriveEmailTypes(repository) {
+  const knownTypes = parseEmailTypes(repository.emailTypesSource);
+  return {knownTypes, record: parseEmailTypesRecord(repository.emailTypesRecordText, knownTypes)};
 }
 
 function deriveInputs(projectId, repository) {
@@ -355,7 +453,7 @@ function deriveInputs(projectId, repository) {
     pbxproj: repository.pbxproj,
     monetizationSource: repository.monetizationSource,
   });
-  return {declaredSecrets, pins, acknowledgedDrops, floor};
+  return {declaredSecrets, pins, acknowledgedDrops, floor, emailTypes: deriveEmailTypes(repository)};
 }
 
 /**

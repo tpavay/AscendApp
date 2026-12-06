@@ -76,7 +76,8 @@ Both runs are read-only, and neither prints a secret value: a changed secret is 
 
 - every declared secret's latest version is `ENABLED` and is exactly the version the manifest pins for that project at the commit being deployed, and
 - the latest `REVENUECAT_SERVER_CONFIG` names the app's entitlement and allowlists every product that grants access, and
-- the latest `REVENUECAT_SERVER_CONFIG` allowlists every product that each version the deployed functions are bound to allowlists, except a drop the manifest acknowledges for the pinned version, which is reported as a notice.
+- the latest `REVENUECAT_SERVER_CONFIG` allowlists every product that each version the deployed functions are bound to allowlists, except a drop the manifest acknowledges for the pinned version, which is reported as a notice, and
+- the latest `TRANSACTIONAL_EMAIL_CONFIG` delivers exactly the email types `functions/enabled-email-types.json` records for that project (see "Enabled email types").
 
 The superset check exists because the required products below only describe this moment.
 A product the bound version honors can matter the moment after the deploy: a subscriber in billing retry whose grant is absent right now, or a comp issued after the deploy.
@@ -125,6 +126,21 @@ The checks read Secret Manager, the Cloud Functions API and Firestore with the d
 That adds no privilege the deploy did not already hold, where a service account for these reads would be a new standing credential with production secret access.
 Locally the same command uses your logged-in Firebase CLI session.
 
+## Enabled email types
+
+`TRANSACTIONAL_EMAIL_CONFIG.enabledEmailTypes` decides which queued email a project delivers, and nobody can review a value that lives only in Secret Manager.
+`functions/enabled-email-types.json` records it for all three projects, dev included, as `"all"` or a list of the types in `functions/src/email/types.ts`.
+Switching an email on or off therefore changes two files in one pull request: the record, and the pin in `functions/secret-versions.json` (dev has no pin, so only the record).
+A secret that delivers anything else fails the preflight, and the message names only types this commit declares.
+
+The daily drift workflow also checks dev, against the versions its deployed functions are bound to:
+
+```sh
+node scripts/verify-functions-secrets.mjs email-types --project ascend-f2e4f
+```
+
+The same command answers what any of the three projects delivers today.
+
 ## Changing a secret
 
 The worked example adds a product id to production's allowlist; the same shape applies to any field and to staging.
@@ -167,6 +183,7 @@ The worked example adds a product id to production's allowlist; the same shape a
 
 4. **Pin it.**
    Set the version in `functions/secret-versions.json` in a pull request to `develop`, including production pins, so the pin rides the same merge to `main` as everything else.
+   A version that changes `enabledEmailTypes` updates `functions/enabled-email-types.json` in that pull request too.
    Until that merge lands, every deploy of that project, and the daily drift check, fails on the unpinned version; that is the intended pressure, so do not leave a version unpinned.
 
 5. **Deploy.**

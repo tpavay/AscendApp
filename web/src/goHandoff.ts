@@ -34,6 +34,8 @@ export const GO_LINK_SOURCES: readonly string[] = [
   'email-paywall-abandoned',
   'email-free-week-unused',
   'email-trial-reminder',
+  'email-weekly-recap',
+  'email-monthly-recap',
   'instagram',
   'tiktok',
   'youtube',

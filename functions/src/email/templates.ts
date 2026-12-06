@@ -216,6 +216,16 @@ function formatCount(value: number): string {
 }
 
 /**
+ * Picks the noun that agrees with a count as `formatCount` prints it.
+ * @param {number} value - Raw count
+ * @param {string} singular - Singular noun, pluralized with "s"
+ * @return {string} "climb" for one, "climbs" otherwise
+ */
+function nounFor(value: number, singular: string): string {
+  return formatCount(value) === "1" ? singular : `${singular}s`;
+}
+
+/**
  * Builds a mailto URL for reply-first lifecycle emails.
  * @param {string} subject Original email subject
  * @return {string} Mailto URL
@@ -786,6 +796,12 @@ const RECAP_GOLD_BG = "rgba(212,175,55,0.10)";
 const RECAP_GOLD_BORDER = "rgba(212,175,55,0.45)";
 const RECAP_CARD_SHADOW = "0 1px 3px rgba(0,0,0,0.55)," +
   "inset 0 1px 0 rgba(255,255,255,0.05)";
+// The card's side padding. Every recap and birthday row uses it, and the
+// tile and badge widths a narrow phone is left with depend on it: at 320
+// points the content column is 254 wide.
+const RECAP_SIDE_PADDING = 20;
+// The space between two tiles or badge cards, across and down.
+const RECAP_GUTTER = 12;
 
 interface RecapCadenceCopy {
   ctaLabel: string;
@@ -967,12 +983,32 @@ function earnedBadgeArray(value: unknown): RecapEarnedBadge[] {
 // The height every stat tile in a grid is given, in pixels of content. It is
 // a floor, not a clamp, set to the tallest tile a phone produces so no tile
 // has to outgrow it and both rows of the grid stay the same size: a caption
-// wrapped onto two lines, and - in a grid that shows any delta chip - a chip
-// wrapped onto two lines under it. Measured on the rendered template at 375
-// points wide, the narrowest current iPhone.
+// wrapped onto two lines, and - in a grid that shows any delta chip - the
+// two-line chip under it. Measured on the rendered template at 320 and 375
+// points wide.
 const RECAP_STAT_TILE_HEIGHT = 76;
 const RECAP_STAT_TILE_HEIGHT_WITH_CHIPS = 124;
-const RECAP_STAT_TILE_GUTTER = 16;
+const RECAP_STAT_TILE_SIDE_PADDING = 12;
+const RECAP_STAT_VALUE_LINE_HEIGHT = 34;
+
+/**
+ * Picks the headline size for a stat grid from its longest value, so a long
+ * number stays inside its tile on a 320 point screen, where a tile leaves it
+ * 95 points. Mail clients cannot be trusted to size text from the viewport,
+ * and one size per grid keeps the four numbers matched.
+ * @param {string[]} values - The grid's headline values as printed
+ * @return {number} Font size in pixels
+ */
+function statValueFontSize(values: string[]): number {
+  const longest = Math.max(...values.map((value) => value.length));
+  if (longest <= 5) {
+    return 30;
+  }
+  if (longest === 6) {
+    return 26;
+  }
+  return longest === 7 ? 23 : 18;
+}
 
 /**
  * Renders one stat tile as a table cell.
@@ -986,34 +1022,69 @@ const RECAP_STAT_TILE_GUTTER = 16;
  * @param {string} label - Caption below the number
  * @param {RecapDeltaChip | undefined} chip - Optional green delta chip
  * @param {number} height - The grid's shared tile height
+ * @param {number} valueSize - The grid's shared headline font size
  * @return {string} Tile cell HTML
  */
 function renderStatTileCellHtml(
   value: string,
   label: string,
   chip: RecapDeltaChip | undefined,
-  height: number
+  height: number,
+  valueSize: number
 ): string {
+  // The chip is two lines at every width, the number over the comparison, so
+  // a narrow tile never breaks it anywhere else.
   const chipHtml = chip ? [
-    "<span style=\"display:inline-block;margin-top:10px;padding:4px 10px;",
+    "<span style=\"display:inline-block;margin-top:10px;padding:4px 7px;",
     `border-radius:8px;background:${RECAP_CHIP_BG};color:`,
-    `${BRAND_ACCENT_COLOR};font-size:12px;font-weight:700;">▲ `,
-    `${escapeHtml(chip.value)} ${escapeHtml(chip.label)}</span>`,
+    `${BRAND_ACCENT_COLOR};font-size:11px;line-height:1.4;`,
+    "font-weight:700;white-space:nowrap;\">",
+    `▲ ${escapeHtml(chip.value)}<br>${escapeHtml(chip.label)}</span>`,
   ].join("") : "";
 
   return [
     `<td width="50%" height="${height}" valign="top" `,
     `style="width:50%;height:${height}px;`,
     `vertical-align:top;border:1px solid ${RECAP_BORDER};`,
-    `border-radius:16px;padding:20px;background:${RECAP_CARD_BG};`,
-    `box-shadow:${RECAP_CARD_SHADOW};">`,
-    `<p style="margin:0;font-size:30px;font-weight:800;color:${RECAP_TEXT};`,
-    `line-height:1.1;letter-spacing:-0.01em;">${escapeHtml(value)}</p>`,
-    "<p style=\"margin:8px 0 0;font-size:13px;line-height:1.3;color:",
+    "border-radius:16px;",
+    `padding:18px ${RECAP_STAT_TILE_SIDE_PADDING}px;`,
+    `background:${RECAP_CARD_BG};box-shadow:${RECAP_CARD_SHADOW};">`,
+    `<p style="margin:0;font-size:${valueSize}px;font-weight:800;`,
+    `color:${RECAP_TEXT};line-height:${RECAP_STAT_VALUE_LINE_HEIGHT}px;`,
+    `letter-spacing:-0.01em;">${escapeHtml(value)}</p>`,
+    "<p style=\"margin:6px 0 0;font-size:13px;line-height:1.3;color:",
     `${RECAP_TEXT_MUTED};">${escapeHtml(label)}</p>`,
     chipHtml,
     "</td>",
   ].join("");
+}
+
+/**
+ * Wraps rows of two side-by-side cards in the table both the stat grid and
+ * the badge row use. Fixed layout keeps the columns the same width whatever
+ * they hold, where automatic layout widens the column with the longer text
+ * and, on a narrow phone, the whole email with it.
+ * @param {string} rowsHtml - `<tr>` rows
+ * @return {string} Table HTML
+ */
+function renderRecapCardTableHtml(rowsHtml: string): string {
+  return [
+    "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" ",
+    "cellpadding=\"0\" border=\"0\" style=\"border-collapse:separate;",
+    "table-layout:fixed;\">",
+    rowsHtml,
+    "</table>",
+  ].join("");
+}
+
+/**
+ * Renders the cell that separates two cards in a row. Gutters are their own
+ * cells, so the cards' outer edges stay flush with the boxes above and below.
+ * @return {string} Gutter cell HTML
+ */
+function renderRecapGutterCellHtml(): string {
+  return `<td width="${RECAP_GUTTER}" style="width:${RECAP_GUTTER}px;` +
+    "font-size:0;line-height:0;\">&nbsp;</td>";
 }
 
 /**
@@ -1025,40 +1096,29 @@ function renderStatTileCellHtml(
 function renderStatGridHtml(
   cards: Array<[string, string, RecapDeltaChip | undefined]>
 ): string {
-  // Gutters are their own cells and rows, so the tiles' outer edges stay
-  // flush with the rank hero and badge boxes above the grid.
-  const gutter = RECAP_STAT_TILE_GUTTER;
   const height = cards.some((card) => card[2] !== undefined) ?
     RECAP_STAT_TILE_HEIGHT_WITH_CHIPS :
     RECAP_STAT_TILE_HEIGHT;
-  const spacer = "font-size:0;line-height:0;";
-  const gutterCell = `<td width="${gutter}" style="width:${gutter}px;` +
-    `${spacer}">&nbsp;</td>`;
-  const gutterRow = `<tr><td colspan="3" height="${gutter}" ` +
-    `style="height:${gutter}px;${spacer}">&nbsp;</td></tr>`;
+  const valueSize = statValueFontSize(cards.map((card) => card[0]));
+  const gutterRow = `<tr><td colspan="3" height="${RECAP_GUTTER}" ` +
+    `style="height:${RECAP_GUTTER}px;font-size:0;line-height:0;">` +
+    "&nbsp;</td></tr>";
   const row = (
     left: [string, string, RecapDeltaChip | undefined],
     right: [string, string, RecapDeltaChip | undefined]
   ): string => [
     "<tr>",
-    renderStatTileCellHtml(left[0], left[1], left[2], height),
-    gutterCell,
-    renderStatTileCellHtml(right[0], right[1], right[2], height),
+    renderStatTileCellHtml(left[0], left[1], left[2], height, valueSize),
+    renderRecapGutterCellHtml(),
+    renderStatTileCellHtml(right[0], right[1], right[2], height, valueSize),
     "</tr>",
   ].join("");
 
-  return [
-    "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" ",
-    "cellpadding=\"0\" border=\"0\" style=\"border-collapse:separate;",
-    // Fixed layout: the two columns are the same width whatever the numbers
-    // in them, where automatic layout widens the column with the longer one.
-    "table-layout:fixed;\">",
+  return renderRecapCardTableHtml([
     row(cards[0], cards[1]),
     gutterRow,
     row(cards[2], cards[3]),
-    gutterRow,
-    "</table>",
-  ].join("");
+  ].join(""));
 }
 
 /**
@@ -1125,7 +1185,8 @@ function renderCalendarHtml(cells: RecapCalendarCell[]): string {
 
   return [
     "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" ",
-    "cellpadding=\"0\" border=\"0\"><tr>",
+    // Fixed layout keeps all seven days one width, whatever their numbers.
+    "cellpadding=\"0\" border=\"0\" style=\"table-layout:fixed;\"><tr>",
     weekdayHeader,
     "</tr>",
     weekRows.join(""),
@@ -1209,17 +1270,24 @@ function recapBadgeImagePath(id: RecapEarnedBadge["id"]): string {
 }
 
 /**
- * Renders one earned-badge card: the real app badge artwork, its locked
- * label, and an optional detail line (the landmark name(s) for a First
- * Ascent badge, "globally" for a rank badge). The Top 10 / First Ascent
- * badges use the gold "rank-prestige" token, matching
- * `ProfileAchievementCatalogue`'s own gold tint for those two; Top 100 stays
- * on the neutral card treatment, matching the catalogue's secondary-text
- * tint for that badge.
+ * Renders one earned-badge card as a table cell: the real app badge artwork,
+ * its locked label, and an optional detail line (the landmark name(s) for a
+ * First Ascent badge). The Top 10 / First Ascent badges use the gold
+ * "rank-prestige" token, matching `ProfileAchievementCatalogue`'s own gold
+ * tint for those two; Top 100 stays on the neutral card treatment, matching
+ * the catalogue's secondary-text tint for that badge.
+ *
+ * The card is the cell itself, for the same reason a stat tile is: two cards
+ * side by side stay one height however long a list of landmarks runs, and
+ * the shorter card centers its content in it.
  * @param {RecapEarnedBadge} badge - The earned badge
- * @return {string} Card HTML (no outer `<td>`)
+ * @param {string} width - The cell's share of the row, e.g. "50%"
+ * @return {string} Card cell HTML
  */
-function renderAchievementBadgeCardHtml(badge: RecapEarnedBadge): string {
+function renderAchievementBadgeCellHtml(
+  badge: RecapEarnedBadge,
+  width: string
+): string {
   const isGold = badge.id !== "top100";
   const border = isGold ? RECAP_GOLD_BORDER : RECAP_BORDER;
   const background = isGold ? RECAP_GOLD_BG : RECAP_CARD_BG;
@@ -1232,8 +1300,9 @@ function renderAchievementBadgeCardHtml(badge: RecapEarnedBadge): string {
   ].join("") : "";
 
   return [
-    `<div style="border:1px solid ${border};border-radius:16px;`,
-    `padding:16px 14px;background:${background};box-shadow:`,
+    `<td width="${width}" valign="middle" style="width:${width};`,
+    `vertical-align:middle;border:1px solid ${border};border-radius:16px;`,
+    `padding:16px 10px;background:${background};box-shadow:`,
     `${RECAP_CARD_SHADOW};text-align:center;">`,
     // The artwork's own dark chrome/gold rendering assumes a light backdrop
     // (see ProfileAchievementCatalogue) - a plate behind just the image
@@ -1246,7 +1315,7 @@ function renderAchievementBadgeCardHtml(badge: RecapEarnedBadge): string {
     "<p style=\"margin:0;font-size:13px;font-weight:800;color:",
     `${RECAP_TEXT};">${escapeHtml(badge.label)}</p>`,
     detailHtml,
-    "</div>",
+    "</td>",
   ].join("");
 }
 
@@ -1262,19 +1331,14 @@ function renderAchievementBadgesHtml(badges: RecapEarnedBadge[]): string {
   if (badges.length === 0) {
     return "";
   }
-  const widthPercent = Math.floor(100 / badges.length);
-  const cells = badges.map((badge, index) => {
-    const padding = badges.length === 1 ?
-      "0" :
-      index === 0 ? "0 8px 0 0" : "0 0 0 8px";
-    return `<td width="${widthPercent}%" style="padding:${padding};` +
-      `vertical-align:top;">${renderAchievementBadgeCardHtml(badge)}</td>`;
-  }).join("");
+  const width = `${Math.floor(100 / badges.length)}%`;
+  const cells = badges
+    .map((badge) => renderAchievementBadgeCellHtml(badge, width))
+    .join(renderRecapGutterCellHtml());
 
   return [
     "<div style=\"margin-top:16px;\">",
-    "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" ",
-    `cellpadding="0" border="0"><tr>${cells}</tr></table>`,
+    renderRecapCardTableHtml(`<tr>${cells}</tr>`),
     "</div>",
   ].join("");
 }
@@ -1310,7 +1374,8 @@ function renderRecapShellHtml(preheader: string, bodyRowsHtml: string): string {
     "cellpadding=\"0\" border=\"0\" style=\"max-width:620px;background:",
     RECAP_BG,
     `;border:1px solid ${RECAP_BORDER};border-radius:28px;overflow:hidden;">`,
-    "<tr><td style=\"background:#000000;padding:24px 30px;border-bottom:",
+    "<tr><td style=\"background:#000000;",
+    `padding:24px ${RECAP_SIDE_PADDING}px;border-bottom:`,
     `1px solid ${RECAP_BORDER};"><table role=`,
     "\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\"><tr>",
     "<td valign=\"middle\" style=\"padding-right:12px;\"><img src=\"",
@@ -1344,7 +1409,8 @@ function renderRecapFooterHtml(
   ].join("") : "";
 
   return [
-    "<tr><td style=\"padding:8px 30px 34px;\"><div style=\"border-top:1px ",
+    `<tr><td style="padding:8px ${RECAP_SIDE_PADDING}px 34px;">`,
+    "<div style=\"border-top:1px ",
     `solid ${RECAP_BORDER};padding-top:20px;text-align:center;">`,
     "<p style=\"margin:0 0 10px;font-size:12px;line-height:1.6;color:",
     `${RECAP_TEXT_MUTED};">${escapeHtml(whyReceived)}</p>`,
@@ -1385,7 +1451,8 @@ function renderRecapCtaHtml(label: string, url: string): string {
  */
 function renderRecapCtaRowHtml(label: string, url: string): string {
   return [
-    "<tr><td style=\"padding:0 30px 40px;text-align:center;\">",
+    `<tr><td style="padding:0 ${RECAP_SIDE_PADDING}px 40px;`,
+    "text-align:center;\">",
     renderRecapCtaHtml(label, url),
     "</td></tr>",
   ].join("");
@@ -1415,10 +1482,13 @@ function buildRecapActiveTextLines(payload: RecapActivePayload): string[] {
   const chipText = (chip: RecapDeltaChip | undefined): string =>
     chip ? ` (up ${chip.value} ${chip.label})` : "";
 
+  const counted = (value: number, singular: string): string =>
+    `${formatCount(value)} ${nounFor(value, singular)}`;
+
   const lines = [
-    `${formatCount(payload.totalSteps)} steps${chipText(payload.stepsDelta)}`,
-    `${formatCount(payload.totalFloors)} floors${chipText(payload.floorsDelta)}`,
-    `${formatCount(payload.climbsCompleted)} climbs completed` +
+    counted(payload.totalSteps, "step") + chipText(payload.stepsDelta),
+    counted(payload.totalFloors, "floor") + chipText(payload.floorsDelta),
+    `${counted(payload.climbsCompleted, "climb")} completed` +
       chipText(payload.climbsDelta),
   ];
   if (payload.currentStreakWeeks !== undefined) {
@@ -1473,7 +1543,7 @@ function renderRecapActiveEmail(
   ].join("") : "";
 
   const bodyRowsHtml = [
-    "<tr><td style=\"padding:40px 30px 34px;\">",
+    `<tr><td style="padding:40px ${RECAP_SIDE_PADDING}px 34px;">`,
     "<p style=\"margin:0 0 14px;font-size:12px;letter-spacing:0.22em;",
     `text-transform:uppercase;color:${BRAND_ACCENT_COLOR};font-weight:700;">`,
     escapeHtml(copy.eyebrow),
@@ -1490,30 +1560,30 @@ function renderRecapActiveEmail(
     renderRankHeroHtml(payload.rank, payload.fieldSize, payload.percentileBand),
     renderAchievementBadgesHtml(payload.earnedBadges),
     "</td></tr>",
-    "<tr><td style=\"padding:0 30px 34px;\">",
+    `<tr><td style="padding:0 ${RECAP_SIDE_PADDING}px 34px;">`,
     "<h2 style=\"margin:0 0 18px;font-size:20px;font-weight:800;color:",
     `${RECAP_TEXT};">${escapeHtml(copy.reviewHeading)}</h2>`,
     renderStatGridHtml([
       [
         formatCount(payload.totalSteps),
-        "steps",
+        nounFor(payload.totalSteps, "step"),
         payload.stepsDelta,
       ],
       [
         formatCount(payload.totalFloors),
-        "floors",
+        nounFor(payload.totalFloors, "floor"),
         payload.floorsDelta,
       ],
       [
         formatCount(payload.climbsCompleted),
-        "climbs completed",
+        `${nounFor(payload.climbsCompleted, "climb")} completed`,
         payload.climbsDelta,
       ],
       fourthCard,
     ]),
     landmarksLine,
     "</td></tr>",
-    "<tr><td style=\"padding:0 30px 34px;\">",
+    `<tr><td style="padding:0 ${RECAP_SIDE_PADDING}px 34px;">`,
     "<h2 style=\"margin:0 0 14px;font-size:20px;font-weight:800;color:",
     `${RECAP_TEXT};">Your activity</h2>`,
     renderCalendarHtml(payload.calendar),
@@ -1539,8 +1609,10 @@ function renderRecapActiveEmail(
 
   return {
     html: renderRecapShellHtml(
-      `${formatCount(payload.climbsCompleted)} climbs, ` +
-        `${formatCount(payload.totalSteps)} steps ${copy.periodNoun}.`,
+      `${formatCount(payload.climbsCompleted)} ` +
+        `${nounFor(payload.climbsCompleted, "climb")}, ` +
+        `${formatCount(payload.totalSteps)} ` +
+        `${nounFor(payload.totalSteps, "step")} ${copy.periodNoun}.`,
       bodyRowsHtml
     ),
     subject: copy.subject,
@@ -1599,6 +1671,15 @@ function renderRecapInactiveEmail(
   context: EmailRenderContext
 ): TransactionalEmailRenderResult {
   const {gapSentence, secondLine} = buildRecapInactiveBodyCopy(copy, payload);
+  // The sentence above names every held First Ascent, so the badge under it
+  // is the artwork and its label alone, and plain text, which has no
+  // artwork, leaves the badge line out: one list per email.
+  const namedInSentence = (badge: RecapEarnedBadge): boolean =>
+    badge.id === "first-ascent" && payload.firstAscents.length > 0;
+  const htmlBadges = payload.earnedBadges.map((badge) =>
+    namedInSentence(badge) ? {id: badge.id, label: badge.label} : badge);
+  const textBadges = payload.earnedBadges.filter((badge) =>
+    !namedInSentence(badge));
 
   const secondLineHtml = secondLine ? [
     "<p style=\"margin:14px 0 0;font-size:16px;line-height:1.6;color:",
@@ -1608,7 +1689,7 @@ function renderRecapInactiveEmail(
   ].join("") : "";
 
   const bodyRowsHtml = [
-    "<tr><td style=\"padding:40px 30px 40px;\">",
+    `<tr><td style="padding:40px ${RECAP_SIDE_PADDING}px;">`,
     "<p style=\"margin:0 0 14px;font-size:12px;letter-spacing:0.22em;",
     `text-transform:uppercase;color:${BRAND_ACCENT_COLOR};font-weight:700;">`,
     "Next Climb",
@@ -1621,8 +1702,8 @@ function renderRecapInactiveEmail(
     `${RECAP_TEXT_MUTED};">${escapeHtml(gapSentence)} Pick a climb and `,
     "get back on the stair stepper.</p>",
     secondLineHtml,
-    renderAchievementBadgesHtml(payload.earnedBadges),
-    "<div style=\"padding-top:28px;\">",
+    renderAchievementBadgesHtml(htmlBadges),
+    "<div style=\"padding-top:28px;text-align:center;\">",
     renderRecapCtaHtml("Open Ascend", payload.ctaUrl),
     "</div></td></tr>",
     renderRecapFooterHtml(copy.whyReceivedInactive, context.unsubscribeUrl),
@@ -1633,7 +1714,7 @@ function renderRecapInactiveEmail(
     "",
     `${gapSentence} Pick a climb and get back on the stair stepper.`,
     ...(secondLine ? [secondLine] : []),
-    ...buildEarnedBadgeTextLines(payload.earnedBadges),
+    ...buildEarnedBadgeTextLines(textBadges),
     "",
     `Open Ascend: ${payload.ctaUrl}`,
     "",
@@ -1824,7 +1905,7 @@ export function renderBirthdayEmail(
   const challenge = "Climb one floor for every year of your age today.";
 
   const bodyRowsHtml = [
-    "<tr><td style=\"padding:40px 30px 34px;\">",
+    `<tr><td style="padding:40px ${RECAP_SIDE_PADDING}px 34px;">`,
     "<p style=\"margin:0 0 6px;font-size:48px;line-height:1.1;\">",
     "\u{1F382}</p>",
     "<h1 style=\"margin:0 0 18px;font-size:34px;line-height:1.1;",
