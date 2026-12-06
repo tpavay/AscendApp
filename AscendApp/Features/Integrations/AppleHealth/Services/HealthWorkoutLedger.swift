@@ -137,43 +137,82 @@ struct HealthWorkoutLedger {
         try modelContext.save()
     }
 
-    /// An Ascend live climb whose window this workout's window overlaps by a minute or more.
-    ///
-    /// Bounded to the live climbs that could possibly reach the workout: one starting within a
-    /// day before it, which is the longest a climb can run.
-    func overlappingLiveClimb(start: Date, end: Date) throws -> Workout? {
-        let live = WorkoutSource.headphoneMotion.rawValue
-        let earliestStart = start.addingTimeInterval(-ClimbPacePolicy.maximumDuration)
-        let candidates = try modelContext.fetch(
-            FetchDescriptor<Workout>(
-                predicate: #Predicate {
-                    $0.sourceRawValue == live && $0.date >= earliestStart && $0.date < end
-                }
+    // MARK: - Reads for a batch
+
+    /// How many identifiers go into one `IN` predicate.
+    private static let batchSize = 500
+
+    /// The rows these Health workouts already have, keyed by UUID.
+    func records(forUUIDs uuids: [String]) throws -> [String: HealthWorkoutRecord] {
+        var found: [String: HealthWorkoutRecord] = [:]
+        for batch in Self.batches(uuids) {
+            let descriptor = FetchDescriptor<HealthWorkoutRecord>(
+                predicate: #Predicate { batch.contains($0.workoutUUID) }
             )
-        )
-        return candidates.first { candidate in
-            AppleHealthImportPolicy.windowsOverlap(
-                start,
-                end,
-                candidate.date,
-                candidate.date.addingTimeInterval(candidate.duration)
-            )
+            for record in try modelContext.fetch(descriptor) {
+                found[record.workoutUUID] = record
+            }
         }
+        return found
     }
 
-    /// Whether a headphone session that has not saved its climb yet - still recording, or waiting
-    /// to be recovered after the app died - covers this workout's window by a minute or more.
-    ///
-    /// Such a workout is neither a climb nor an overlap yet: the live climb that will cover it
-    /// does not exist until the session saves, so the workout waits and is checked again then.
-    func overlapsUnsavedLiveSession(start: Date, end: Date) throws -> Bool {
+    /// Everything the store holds around these workouts' windows, in a handful of reads however
+    /// many there are. Only the columns the rules weigh are loaded: a `Workout` carries its
+    /// heart-rate series inline.
+    func neighbours(of windows: [(uuid: String, start: Date, end: Date)]) throws -> HealthImportNeighbours {
+        guard let first = windows.map(\.start).min(), let last = windows.map(\.end).max() else {
+            return HealthImportNeighbours(climbIDsByHealthKitUUID: [:], climbs: [], unsavedLiveSessions: [])
+        }
+
+        var climbIDs: [String: UUID] = [:]
+        for batch in Self.batches(windows.map(\.uuid)) {
+            let uuids = batch.map(Optional.some)
+            var descriptor = FetchDescriptor<Workout>(
+                predicate: #Predicate { uuids.contains($0.healthKitUUID) }
+            )
+            descriptor.propertiesToFetch = [\.id, \.healthKitUUID]
+            for climb in try modelContext.fetch(descriptor) {
+                if let uuid = climb.healthKitUUID { climbIDs[uuid] = climb.id }
+            }
+        }
+
+        // A climb can run for a day, so one starting that long before the batch can still reach it.
+        let earliest = first.addingTimeInterval(-ClimbPacePolicy.maximumDuration)
+        var descriptor = FetchDescriptor<Workout>(
+            predicate: #Predicate { $0.date >= earliest && $0.date < last }
+        )
+        descriptor.propertiesToFetch = [\.id, \.date, \.duration, \.steps, \.sourceRawValue]
+        let climbs = try modelContext.fetch(descriptor).compactMap { climb in
+            SessionDedupe.Kind(source: climb.source).map {
+                SessionDedupe.Session(
+                    id: climb.id.uuidString,
+                    kind: $0,
+                    start: climb.date,
+                    duration: climb.duration,
+                    steps: climb.steps
+                )
+            }
+        }
+
         let drafts = try modelContext.fetch(
             FetchDescriptor<ActiveHeadphoneWorkoutDraft>(
-                predicate: #Predicate { $0.startedAt < end && $0.lastCheckpointAt > start }
+                predicate: #Predicate { $0.startedAt < last && $0.lastCheckpointAt > first }
             )
         )
-        return drafts.contains { draft in
-            AppleHealthImportPolicy.windowsOverlap(start, end, draft.startedAt, draft.lastCheckpointAt)
+        return HealthImportNeighbours(
+            climbIDsByHealthKitUUID: climbIDs,
+            climbs: climbs,
+            unsavedLiveSessions: drafts.compactMap { draft in
+                draft.lastCheckpointAt > draft.startedAt
+                    ? DateInterval(start: draft.startedAt, end: draft.lastCheckpointAt)
+                    : nil
+            }
+        )
+    }
+
+    private static func batches(_ identifiers: [String]) -> [[String]] {
+        stride(from: 0, to: identifiers.count, by: batchSize).map {
+            Array(identifiers[$0..<min($0 + batchSize, identifiers.count)])
         }
     }
 

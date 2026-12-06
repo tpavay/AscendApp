@@ -19,14 +19,11 @@ enum AppleHealthImportAnalyticsEvent: TelemetryEvent {
         }
     }
 
-    /// The app that wrote the workout, as a value that names an app and never a device.
-    ///
-    /// An Apple Watch writes under `com.apple.health.<a UUID of that watch>`, which would put one
-    /// value per climber's watch into a property meant to hold a handful of app names.
+    /// The app that wrote the workout, as a value that names an app and never a device
+    /// (`HealthImportProvenance.appBundleIdentifier`): one value per climber's watch would not fit
+    /// a property meant to hold a handful of app names.
     static func reportedBundleIdentifier(_ identifier: String?) -> String {
-        guard let identifier, !identifier.isEmpty else { return "unknown" }
-        let appleHealth = "com.apple.health"
-        return identifier.hasPrefix(appleHealth + ".") ? appleHealth : identifier
+        HealthImportProvenance.appBundleIdentifier(identifier) ?? "unknown"
     }
 
     /// How long the workout ran, coarse enough to say "a session" or "a blip" and nothing more.

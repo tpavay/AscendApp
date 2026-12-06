@@ -120,33 +120,24 @@ final class HealthKitMetricsReader: HealthKitMetricsReading {
         (error as? HKError)?.code == .errorNoData
     }
 
+    /// A cumulative quantity over the window, counting only the share of each sample inside it
+    /// (`HealthKitWindowSum`): a long energy sample around a climb is not that climb's energy.
     private func fetchQuantityData(
         for identifier: HKQuantityTypeIdentifier,
         during dateRange: ClosedRange<Date>,
         unit: HKUnit
     ) async throws -> Double? {
-        guard let quantityType = HKQuantityType.quantityType(forIdentifier: identifier) else {
-            throw HealthKitMetricsReadError.unavailableQuantityType(identifier)
-        }
-
-        let predicate = HKQuery.predicateForSamples(withStart: dateRange.lowerBound, end: dateRange.upperBound)
-
-        return try await withCheckedThrowingContinuation { continuation in
-            let query = HKStatisticsQuery(
-                quantityType: quantityType,
-                quantitySamplePredicate: predicate,
-                options: .cumulativeSum
-            ) { _, result, error in
-                if let error, !Self.isNoDataError(error) {
-                    continuation.resume(throwing: HealthKitMetricsReadError.queryFailed(error))
-                    return
-                }
-
-                let sum = result?.sumQuantity()?.doubleValue(for: unit) ?? 0
-                continuation.resume(returning: sum > 0 ? sum : nil)
-            }
-
-            healthStore.execute(query)
+        do {
+            let sum = try await HealthKitWindowSum.sum(
+                identifier,
+                unit: unit,
+                in: DateInterval(start: dateRange.lowerBound, end: dateRange.upperBound),
+                healthStore: healthStore
+            )
+            return sum.flatMap { $0 > 0 ? $0 : nil }
+        } catch {
+            if Self.isNoDataError(error) { return nil }
+            throw HealthKitMetricsReadError.queryFailed(error)
         }
     }
 

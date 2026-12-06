@@ -15,15 +15,24 @@ protocol HealthWorkoutReading: AnyObject, Sendable {
     /// connecting finds what is already there.
     func changes(since anchorData: Data?, startingOnOrAfter earliest: Date) async throws -> HealthWorkoutChanges
 
-    /// A fresh read of one workout, or nil when Health no longer has it.
-    func snapshot(for uuid: UUID) async throws -> HealthWorkoutSnapshot?
+    /// A fresh read of these workouts, in one query. A workout Health no longer has is simply
+    /// absent from the answer.
+    func snapshots(for uuids: [UUID]) async throws -> [HealthWorkoutSnapshot]
 
-    /// The steps Health counted between two moments, summed across every source that wrote them
-    /// and de-duplicated where a watch and a phone overlap, or nil when it holds none.
+    /// The steps Health counted inside these segments of time, or nil when it holds none.
+    ///
+    /// Only the share of a sample inside a segment counts. Sources that overlap - a watch and the
+    /// phone in a pocket - are merged by Health and never added together, and a sample one app
+    /// wrote twice is counted once.
     ///
     /// The second half of the step rule (`HealthWorkoutStepRule`): a stair workout that carries no
     /// steps of its own takes the steps Health counted while it ran.
-    func stepCount(from start: Date, to end: Date) async throws -> Int?
+    func stepCount(over segments: [DateInterval]) async throws -> HealthWindowStepRead?
+
+    /// Every step sample touching a window, counted whole. This is the read imports made up to
+    /// 1.3.0, which over-counted; only the recalculation asks for it, to prove that a stored count
+    /// came from it. Remove with `HealthStepRecalculator`, by 2027-06-01.
+    func wholeSampleStepCount(from start: Date, to end: Date) async throws -> Int?
 
     /// Registers for new workouts, including while the app is not running.
     ///
@@ -103,22 +112,44 @@ final class HealthKitWorkoutReader: HealthWorkoutReading {
         )
     }
 
-    func snapshot(for uuid: UUID) async throws -> HealthWorkoutSnapshot? {
-        guard isHealthDataAvailable else { return nil }
+    func snapshots(for uuids: [UUID]) async throws -> [HealthWorkoutSnapshot] {
+        guard isHealthDataAvailable, !uuids.isEmpty else { return [] }
 
         let descriptor = HKSampleQueryDescriptor<HKWorkout>(
-            predicates: [.workout(HKQuery.predicateForObject(with: uuid))],
-            sortDescriptors: [],
-            limit: 1
+            predicates: [.workout(HKQuery.predicateForObjects(with: Set(uuids)))],
+            sortDescriptors: []
         )
-        return try await descriptor.result(for: healthStore).first.map(Self.snapshot(from:))
+        return try await descriptor.result(for: healthStore).map(Self.snapshot(from:))
     }
 
-    func stepCount(from start: Date, to end: Date) async throws -> Int? {
+    func stepCount(over segments: [DateInterval]) async throws -> HealthWindowStepRead? {
+        guard isHealthDataAvailable else { return nil }
+
+        var total = 0.0
+        var removedDuplicates = false
+        for segment in segments {
+            let merged = try await HealthKitWindowSum.sum(
+                .stepCount, unit: .count(), in: segment, healthStore: healthStore
+            )
+            guard let merged, merged > 0 else { continue }
+            let samples = try await HealthKitWindowSum.samples(
+                .stepCount, unit: .count(), in: segment, healthStore: healthStore
+            )
+            if let unique = HealthQuantitySample.deduplicatedTotal(of: samples, within: segment) {
+                total += min(unique, merged)
+                removedDuplicates = true
+            } else {
+                total += merged
+            }
+        }
+        return Self.wholeNumber(total).map {
+            HealthWindowStepRead(steps: $0, removedDuplicates: removedDuplicates)
+        }
+    }
+
+    func wholeSampleStepCount(from start: Date, to end: Date) async throws -> Int? {
         guard isHealthDataAvailable, end > start else { return nil }
 
-        // A cumulative sum, so two sources that counted the same steps - a watch and the phone in
-        // a pocket - are merged by Health and never added together.
         let descriptor = HKStatisticsQueryDescriptor(
             predicate: .quantitySample(
                 type: HKQuantityType(.stepCount),
@@ -131,7 +162,6 @@ final class HealthKitWorkoutReader: HealthWorkoutReading {
                 .sumQuantity()?.doubleValue(for: .count())
             return sum.flatMap(Self.wholeNumber)
         } catch let error as HKError where error.code == .errorNoData {
-            // Health's way of saying the window holds no step samples.
             return nil
         }
     }
@@ -172,7 +202,7 @@ final class HealthKitWorkoutReader: HealthWorkoutReading {
 
     /// A workout's numbers come from its own statistics, which are de-duplicated across the
     /// sources that wrote to it. A statistic Health did not collect reads as nil, never as zero.
-    /// Steps that are nil here are looked for once more, over the workout's window
+    /// Steps that are nil here are looked for once more, over the time the workout ran
     /// (`HealthWorkoutStepRule`), before the workout is filed anywhere.
     nonisolated static func snapshot(from workout: HKWorkout) -> HealthWorkoutSnapshot {
         let countUnit = HKUnit.count()
@@ -193,6 +223,12 @@ final class HealthKitWorkoutReader: HealthWorkoutReading {
             endDate: workout.endDate,
             duration: workout.duration,
             steps: steps.flatMap(Self.wholeNumber),
+            activeSegments: HealthWorkoutActiveTime.segments(
+                start: workout.startDate,
+                end: workout.endDate,
+                duration: workout.duration,
+                events: (workout.workoutEvents ?? []).compactMap(Self.activeTimeEvent)
+            ),
             averageHeartRate: averageHeartRate.flatMap(Self.wholeNumber),
             maxHeartRate: maxHeartRate.flatMap(Self.wholeNumber),
             activeEnergyKilocalories: energy.flatMap(Self.wholeNumber),
@@ -200,6 +236,17 @@ final class HealthKitWorkoutReader: HealthWorkoutReading {
             activityTypeRawValue: workout.workoutActivityType.rawValue,
             sourceBundleIdentifier: workout.sourceRevision.source.bundleIdentifier
         )
+    }
+
+    private nonisolated static func activeTimeEvent(_ event: HKWorkoutEvent) -> HealthWorkoutActiveTime.Event? {
+        let kind: HealthWorkoutActiveTime.Event.Kind? = switch event.type {
+        case .pause: .pause
+        case .resume: .resume
+        case .motionPaused: .motionPaused
+        case .motionResumed: .motionResumed
+        default: nil
+        }
+        return kind.map { HealthWorkoutActiveTime.Event(kind: $0, date: event.dateInterval.start) }
     }
 
     private nonisolated static func wholeNumber(_ value: Double) -> Int? {

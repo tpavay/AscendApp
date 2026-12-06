@@ -10,7 +10,9 @@ import SwiftData
 /// has run - `LeaderboardCurrentUserReconciler` overlays it onto the fetched board.
 @Model
 final class LeaderboardStats {
-    static let currentSchemaVersion = 2
+    /// 3: totals count a session recorded twice once and leave out a long unmeasured climb over
+    /// the sustained limit, so cached rows are rebuilt.
+    static let currentSchemaVersion = 3
 
     var id: UUID
     var userId: String

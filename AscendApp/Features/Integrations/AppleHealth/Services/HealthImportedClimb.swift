@@ -12,8 +12,22 @@ import Foundation
 enum HealthImportedClimb {
     static let workoutName = "Stair Stepper"
 
-    static func makeWorkout(from record: HealthWorkoutRecord, accountCreatedAt: Date? = nil) -> Workout {
-        makeWorkout(from: HealthWorkoutSnapshot(record: record), accountCreatedAt: accountCreatedAt)
+    /// The climb a filed workout becomes. `fresh` is the read made at the moment of import, which
+    /// is what says who wrote the workout and which read produced the steps the record now holds.
+    static func makeWorkout(
+        from record: HealthWorkoutRecord,
+        fresh: HealthWorkoutSnapshot? = nil,
+        accountCreatedAt: Date? = nil
+    ) -> Workout {
+        let workout = makeWorkout(from: HealthWorkoutSnapshot(record: record), accountCreatedAt: accountCreatedAt)
+        if let fresh {
+            var provenance = HealthImportProvenance(snapshot: fresh)
+            // A record keeps the steps an earlier read found when this one found none, and those
+            // are not this read's numbers.
+            if fresh.steps != record.steps { provenance.stepRead = nil }
+            workout.sourceMetadata = provenance.sourceMetadata
+        }
+        return workout
     }
 
     /// `accountCreatedAt` is what makes a workout from before the climber joined arrive off the
@@ -32,6 +46,9 @@ enum HealthImportedClimb {
             maxHeartRate: snapshot.maxHeartRate,
             caloriesBurned: snapshot.activeEnergyKilocalories,
             source: .appleHealth,
+            sourceMetadata: snapshot.stepRead == nil && snapshot.sourceBundleIdentifier == nil
+                ? nil
+                : HealthImportProvenance(snapshot: snapshot).sourceMetadata,
             healthKitUUID: snapshot.uuid.uuidString
         )
         // The same automatic check a typed climb faces, read once at creation: there is no earlier

@@ -58,10 +58,13 @@ export const SETTING_PARAMETERS = Object.freeze({
  * consent question for climbers who opted in to climb alerts only.
  * `free_week_after_decline_enabled` is the second: the founder letter and the server-granted free
  * week stay dark, and a decline reopens the paywall, until the captain turns it on.
+ * `apple_health_step_recalculation_enabled` rewrites climbers' stored step counts, so it changes
+ * nothing anywhere until the captain approves that backfill and turns it on.
  */
 export const ROLLOUT_PARAMETERS = Object.freeze({
   gear_drop_push_enabled: Object.freeze({ healthyDefault: "false" }),
   free_week_after_decline_enabled: Object.freeze({ healthyDefault: "false" }),
+  apple_health_step_recalculation_enabled: Object.freeze({ healthyDefault: "false" }),
   // The lifecycle drip emails: each sweep stays dark until the captain turns its switch on.
   lifecycle_email_paywall_abandoned_enabled: Object.freeze({ healthyDefault: "false" }),
   lifecycle_email_free_week_unused_enabled: Object.freeze({ healthyDefault: "false" }),

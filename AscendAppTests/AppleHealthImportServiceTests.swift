@@ -720,7 +720,7 @@ struct AppleHealthImportServiceTests {
         #expect(connect.step == .choose)
 
         await harness.service.syncNow()
-        harness.addWorkout(daysAgo: 0.02)
+        harness.addWorkout(daysAgo: 0.1)
         let observed = LockedFlag()
         harness.reader.deliverObserverNotification { observed.set() }
         try await waitUntil { observed.isSet }
@@ -750,7 +750,7 @@ struct AppleHealthImportServiceTests {
         let relaunched = harness.relaunchedService()
         #expect(relaunched.needsImportChoice)
         await relaunched.syncNow()
-        harness.addWorkout(daysAgo: 0.02)
+        harness.addWorkout(daysAgo: 0.1)
         await relaunched.syncNow()
         #expect(try harness.climbs().isEmpty, "a relaunch does not pick for the climber")
         #expect(try harness.records().count == 3)

@@ -21,7 +21,10 @@ Do not add a second import path behind a flag, a debug toggle, or a "just in cas
 ## Import in one screen
 
 - Only `stairClimbing` and `stairs` workouts, one `HealthWorkoutRecord` per HealthKit workout UUID.
-- Steps follow one rule (`HealthWorkoutStepRule`): the workout's own, else a `cumulativeSum` of `stepCount` over the workout's own window, else none.
+- Steps follow one rule (`HealthWorkoutStepRule`): the workout's own, else the `stepCount` Health holds for the time the workout ran, else none.
+  Only each sample's share inside a running segment counts (`HealthKitWindowSum`, `HealthWorkoutActiveTime`); a plain statistics query over a date predicate sums touching samples whole and must not be used.
+- One session is one climb (`SessionDedupe`, mirrored on the server), and the import settles a whole batch with one Health read of the workouts and a handful of store reads - never one per record.
+- `HealthStepRecalculator` re-reads climbs imported before 2026-12-05 once and only ever lowers them; it and its policy are removed by 2027-06-01 (`docs/apple-health-import.md`).
   Either number is the climb's number, never a tilde and never marked as estimated.
   A workout with no steps anywhere imports with zero steps and the Add steps prompt.
 - A workout an Ascend live climb already covers is `overlaps_live_climb`, and that is terminal: never imported, never merged, never asked about.

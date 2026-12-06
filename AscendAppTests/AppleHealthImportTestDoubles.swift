@@ -26,6 +26,15 @@ final class FakeHealthWorkoutReader: HealthWorkoutReading {
     private var windowReadsInFlight = 0
     private(set) var changeReads: [(anchor: Data?, earliest: Date)] = []
     private(set) var snapshotReads: [UUID] = []
+    /// How many queries those reads took.
+    private(set) var snapshotQueries = 0
+    var snapshotReadError: (any Error)?
+    /// What the pre-fix read counted over a window, every touching sample whole. A window with no
+    /// entry reads the same as the clipped one.
+    var wholeSampleSteps: [Date: Int] = [:]
+    var wholeSampleReadError: (any Error)?
+    /// Windows where the clipped read counted a twice-written sample once.
+    var windowsWithDuplicates: Set<Date> = []
     private(set) var isObserving = false
     /// Parks every `snapshot` call until `releaseSnapshots()`, ignoring cancellation the way a
     /// HealthKit read in flight does.
@@ -47,15 +56,24 @@ final class FakeHealthWorkoutReader: HealthWorkoutReading {
         )
     }
 
-    func snapshot(for uuid: UUID) async throws -> HealthWorkoutSnapshot? {
-        snapshotReads.append(uuid)
+    func snapshots(for uuids: [UUID]) async throws -> [HealthWorkoutSnapshot] {
+        snapshotReads.append(contentsOf: uuids)
+        snapshotQueries += 1
         if holdsSnapshots {
             await withCheckedContinuation { heldSnapshots.append($0) }
         }
-        return workouts.first { $0.uuid == uuid }
+        if let snapshotReadError { throw snapshotReadError }
+        let asked = Set(uuids)
+        return workouts.filter { asked.contains($0.uuid) }
     }
 
-    func stepCount(from start: Date, to end: Date) async throws -> Int? {
+    func wholeSampleStepCount(from start: Date, to end: Date) async throws -> Int? {
+        if let wholeSampleReadError { throw wholeSampleReadError }
+        return wholeSampleSteps[start] ?? windowSteps[start]
+    }
+
+    func stepCount(over segments: [DateInterval]) async throws -> HealthWindowStepRead? {
+        guard let start = segments.first?.start, let end = segments.last?.end else { return nil }
         windowReads.append((start, end))
         windowReadsInFlight += 1
         mostWindowReadsInFlight = max(mostWindowReadsInFlight, windowReadsInFlight)
@@ -63,7 +81,9 @@ final class FakeHealthWorkoutReader: HealthWorkoutReading {
         // A HealthKit read always suspends, which is what lets several be out at once.
         await Task.yield()
         if let windowReadError { throw windowReadError }
-        return windowSteps[start]
+        return windowSteps[start].map {
+            HealthWindowStepRead(steps: $0, removedDuplicates: windowsWithDuplicates.contains(start))
+        }
     }
 
     func releaseSnapshots() {
@@ -190,7 +210,8 @@ final class AppleHealthImportHarness {
     init(
         referenceNow: Date = AppleHealthImportHarness.now,
         featureFlags: RemoteFeatureFlagStore = RemoteFeatureFlagStore(),
-        observerCompletionBound: Duration = .seconds(25)
+        observerCompletionBound: Duration = .seconds(25),
+        recalculationIsDryRun: Bool = false
     ) throws {
         self.referenceNow = referenceNow
         container = try RetainedModelContainer.inMemory(schema: AscendLocalStore.schema)
@@ -219,6 +240,8 @@ final class AppleHealthImportHarness {
                 currentUserID: { holder.userID },
                 joinDate: { referenceNow.addingTimeInterval(-30 * 24 * 3600) },
                 applyCreated: { _, workouts in holder.created.append(workouts) },
+                applyRecalculated: { _, updates, workouts in holder.recalculated.append((updates, workouts)) },
+                recalculationIsDryRun: recalculationIsDryRun,
                 isUpdateRequired: { holder.isUpdateRequired },
                 now: { holder.clock },
                 observerCompletionBound: observerCompletionBound
@@ -240,6 +263,7 @@ final class AppleHealthImportHarness {
         var isUpdateRequired = false
         var clock = Date()
         var created: [[Workout]] = []
+        var recalculated: [(updates: [WorkoutMutation.Update], workouts: [Workout])] = []
     }
     let state: HarnessState
 
@@ -317,5 +341,14 @@ final class AppleHealthImportHarness {
 
     func climbs() throws -> [Workout] {
         try context.fetch(FetchDescriptor<Workout>())
+    }
+}
+
+extension RemoteFeatureFlagStore {
+    /// The step recalculation is a rollout that ships off, so a test of the pass turns it on.
+    static func stepRecalculationRolledOut() -> RemoteFeatureFlagStore {
+        RemoteFeatureFlagStore(
+            snapshot: .resolving(remoteValues: [RemoteFeatureFlag.appleHealthStepRecalculation.key: true])
+        )
     }
 }

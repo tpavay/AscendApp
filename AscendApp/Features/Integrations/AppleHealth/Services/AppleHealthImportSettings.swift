@@ -56,6 +56,17 @@ struct AppleHealthImportSettings {
         defaults.set(data, forKey: key("anchor", userID))
     }
 
+    /// How far the one-time step recalculation has got (`HealthStepRecalculator`).
+    func stepRecalculationProgress(for userID: String) -> HealthStepRecalculationProgress {
+        defaults.data(forKey: key("stepRecalculation", userID))
+            .flatMap { try? JSONDecoder().decode(HealthStepRecalculationProgress.self, from: $0) }
+            ?? HealthStepRecalculationProgress()
+    }
+
+    func setStepRecalculationProgress(_ progress: HealthStepRecalculationProgress, for userID: String) {
+        defaults.set(try? JSONEncoder().encode(progress), forKey: key("stepRecalculation", userID))
+    }
+
     private func key(_ name: String, _ userID: String) -> String {
         "appleHealthImport.\(name).\(userID)"
     }
