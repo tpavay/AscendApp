@@ -486,6 +486,7 @@ struct ActiveRoutineView: View {
 
     /// Runs the whole start again, probe included: only a fresh sample proves the pair is back.
     private func retryHeadphoneRequirement() {
+        showingHeadphoneRequirement = false
         sessionStartRunID += 1
     }
 
@@ -504,6 +505,7 @@ struct ActiveRoutineView: View {
     private func retryAfterMotionAccessChangeIfNeeded() {
         guard showingMotionAccessRequirement,
               !HeadphoneMotionAuthorizationState.current().blocksStepCounting else { return }
+        showingMotionAccessRequirement = false
         sessionStartRunID += 1
     }
 

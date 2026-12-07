@@ -92,6 +92,49 @@ struct HeadphonesRequiredEvidenceTests {
         }
     }
 
+    @Test("Try Again on a routine's Headphones required shows the countdown while it checks again")
+    func routineTryAgainShowsThePreStartScreen() async throws {
+        let container = try Self.container()
+        let routine = Routine(
+            id: UUID(uuidString: "88888888-8888-8888-8888-888888888888")!,
+            name: "Try Again Routine",
+            source: .builtin,
+            intervals: [RoutineInterval(duration: 60, intensityValue: 8, order: 0)],
+            templateId: "try_again_routine"
+        )
+        let motionSession = FakeHeadphoneMotionSession()
+        let viewModel = ActiveRoutineViewModel(
+            routine: routine,
+            leaderboardService: StubLiveReplayLeaderboardService(),
+            motionSession: motionSession,
+            draftStore: ActiveHeadphoneWorkoutDraftStore(userDefaults: Self.isolatedDefaults())
+        )
+
+        try await RenderedScreen.host(
+            ActiveRoutineView(viewModel: viewModel, routine: routine, motionAccessGate: Self.motionAllowed())
+                .environment(ModerationStore.shared)
+                .modelContainer(container)
+        ) { screen in
+            _ = try await screen.texts(reading: Self.readBudget) { texts in
+                texts.contains { $0.text == "Headphones required" }
+            }
+
+            try activateAccessibilityElement(labelled: "Try Again", in: screen.window)
+
+            let checking = try await screen.texts(reading: Self.readBudget) { texts in
+                !texts.contains { $0.text == "Headphones required" } && texts.contains { $0.text == "3" }
+            }
+            #expect(!checking.contains { $0.text == "Headphones required" }, "\(checking.map(\.text))")
+            #expect(checking.contains { $0.text == "3" }, "the routine's own pre-start countdown is on screen")
+
+            _ = try await screen.texts(reading: Self.readBudget) { texts in
+                texts.contains { $0.text == "Headphones required" }
+            }
+            #expect(motionSession.startRecordingCallCount == 0, "still nothing recorded without headphones")
+            #expect(viewModel.presenceProbe?.presence == .noMotion)
+        }
+    }
+
     // MARK: - Helpers
 
     private static func motionAllowed() -> HeadphoneMotionAccessGate {
