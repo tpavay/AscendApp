@@ -3,8 +3,8 @@ import SwiftUI
 /// A number that counts up to its value once, over about a second, when its page appears.
 /// Under Reduce Motion it simply shows the value.
 ///
-/// The final value lays out invisibly underneath, so the count never shifts what is
-/// around it as digits are added.
+/// The widest value the count passes through lays out invisibly underneath, so the count
+/// never shifts what is around it as digits are added.
 struct RecapCountUpText: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -47,7 +47,7 @@ struct RecapCountUpText: View {
     }
 
     var body: some View {
-        Text(Self.format(value, fractionDigits: fractionDigits))
+        Text(Self.widestFormat(upTo: value, fractionDigits: fractionDigits))
             .font(font)
             .monospacedDigit()
             .hidden()
@@ -68,6 +68,15 @@ struct RecapCountUpText: View {
                     displayed = value
                 }
             }
+    }
+
+    /// The widest text a count up to `value` draws: a whole final value like 77 passes through
+    /// 76.9 on the way, so a decimal count reserves the whole part with every decimal place on.
+    static func widestFormat(upTo value: Double, fractionDigits: Int = 0) -> String {
+        guard fractionDigits > 0 else { return format(value) }
+        let whole = max(value, 0).rounded(.down)
+        let widestFraction = 1 - pow(10, -Double(fractionDigits))
+        return format(whole + widestFraction, fractionDigits: fractionDigits)
     }
 
     static func format(_ value: Double, fractionDigits: Int = 0) -> String {
