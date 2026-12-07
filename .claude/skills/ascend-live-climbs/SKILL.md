@@ -29,10 +29,10 @@ For adding, editing, releasing, or validating catalog content and images, use th
   iOS raises that alert the first time an app starts headphone motion updates and withholds every sample until it is answered, so leaving it to recording start put it in front of a first-time climber who had already turned to the machine or locked the phone: a production climber's first climb counted nothing while they were out of the app, and only the first session ever failed.
   `HeadphoneMotionAccessGate` resolves it for Live Climbs, Just Climbs and routines; a refusal blocks the start with a Settings route (`HeadphoneSessionStartRequirement.motionAccessBlocked`), and the workout session opens with the countdown so a phone locked during it still records.
   Mid-session, a refused stream is held rather than failed (`HeadphoneMotionErrorDisposition`): the banner points at Settings, not at the headphones, and counting resumes when access comes back.
+  Pinned by `AscendAppTests/FirstSessionMotionAccessTests.swift`.
 - **Only a motion sample proves headphones are connected.** `CMHeadphoneMotionManager.isDeviceMotionAvailable` is device support and true on every iPhone, so a gate built on it never fired and a production climber with nothing connected climbed a whole Live Climb that counted nothing (2026-12-06).
   `HeadphoneMotionPresenceProbe` waits for one sample after Motion & Fitness is settled and before the countdown of Live Climbs, Just Climbs and routines; no sample is `HeadphoneSessionStartRequirement.headphonesRequired`. `HeadphoneMotionReadinessService` answers device support only.
   A session that still gets no motion says why in its own record (`noMotionReason`, `motionDiagnostics`, the heartbeat's `motionSampleCount`): `docs/headphone-motion-diagnostics.md`. Pinned by `AscendAppTests/HeadphoneMotionPresenceTests.swift`.
-  Pinned by `AscendAppTests/FirstSessionMotionAccessTests.swift`.
 
 ## Attempt model
 - `ClimbAttempt` is an `@Model`: changing what it persists is a schema migration - see `ascend-data-migration`.
