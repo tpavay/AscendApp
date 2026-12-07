@@ -134,6 +134,101 @@ struct HeadphoneMotionPresenceTests {
         #expect(diagnostics.streamErrors == nil)
     }
 
+    @Test("A routine ended while paused still records that motion was flowing before the pause")
+    func pausedThenStoppedSessionKeepsItsMotion() async throws {
+        let manager = FakeHeadphoneMotionManager()
+        let session = HeadphoneMotionSessionService(motionManager: manager, motionAccess: { .authorized })
+        try session.startRecording()
+        manager.reportConnection(true)
+        for _ in 0..<5 {
+            manager.deliverMotion()
+        }
+        try await Self.waitUntil { session.sampleCount == 5 }
+
+        try session.pauseRecording()
+        let result = try await session.stopRecording()
+
+        let diagnostics = try #require(result.diagnostics)
+        #expect(diagnostics.wasReceivingMotionAtStop)
+    }
+
+    @Test("Headphones that disconnect during a pause are not recorded as flowing at stop")
+    func disconnectDuringPauseIsNotFlowing() async throws {
+        let manager = FakeHeadphoneMotionManager()
+        let session = HeadphoneMotionSessionService(motionManager: manager, motionAccess: { .authorized })
+        try session.startRecording()
+        manager.reportConnection(true)
+        for _ in 0..<5 {
+            manager.deliverMotion()
+        }
+        try await Self.waitUntil { session.sampleCount == 5 }
+
+        try session.pauseRecording()
+        manager.reportConnection(false)
+        try await Self.waitUntil { !session.isConnected }
+        let result = try await session.stopRecording()
+
+        let diagnostics = try #require(result.diagnostics)
+        #expect(!diagnostics.wasReceivingMotionAtStop)
+        #expect(diagnostics.headphoneDisconnectEvents == 1)
+    }
+
+    @Test("A saved routine keeps its headphone family and drops the headphone's name")
+    func savedRoutineStoresNoHeadphoneName() async throws {
+        let container = try RetainedModelContainer.inMemory(
+            for: ActiveHeadphoneWorkoutDraft.self, Workout.self, WorkoutSourceLink.self,
+            WorkoutParticipation.self, ClimbAttempt.self, BestEffortCacheEntry.self,
+            BestEffortCacheMetadata.self
+        )
+        let suiteName = "HeadphoneMotionPresenceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let motion = FakeHeadphoneMotionSession()
+        var diagnostics = Self.diagnostics()
+        diagnostics.wasReceivingMotionAtStop = true
+        let startedAt = Date(timeIntervalSince1970: 1_796_000_000)
+        motion.stopResult = HeadphoneMotionSessionResult(
+            startedAt: startedAt,
+            endedAt: startedAt.addingTimeInterval(60),
+            duration: 60,
+            steps: 80,
+            sampleCount: 3_000,
+            stopReason: .userStopped,
+            diagnostics: diagnostics
+        )
+        let viewModel = ActiveRoutineViewModel(
+            routine: Routine(
+                id: UUID(uuidString: "77777777-7777-7777-7777-777777777777")!,
+                name: "Named Headphones Routine",
+                source: .builtin,
+                intervals: [RoutineInterval(duration: 60, intensityValue: 8, order: 0)],
+                templateId: "named_headphones_routine"
+            ),
+            leaderboardService: StubLiveReplayLeaderboardService(),
+            motionSession: motion,
+            backgroundSessionService: FakeLiveClimbBackgroundSession(),
+            draftStore: ActiveHeadphoneWorkoutDraftStore(userDefaults: defaults),
+            audioRoute: { Self.namedAirPods }
+        )
+
+        viewModel.startSession(modelContext: container.mainContext, skipsCountdown: true)
+        viewModel.stopTimer()
+        try #require(motion.startRecordingCallCount == 1)
+        motion.status = .recording
+        let workout = try await viewModel.saveRecordedWorkout(modelContext: container.mainContext)
+
+        let metadata = try #require(HeadphoneMotionWorkoutMetadata.decode(from: workout.sourceMetadata))
+        let routeAtStart = try #require(metadata.headphoneRouteAtStart)
+        let routeAtSave = try #require(metadata.headphoneRouteAtSave)
+        for route in [routeAtStart, routeAtSave] {
+            #expect(route.rawPortName == nil)
+            #expect(route.family == .airPodsPro)
+            #expect(route.isHeadphoneClassOutputConnected)
+        }
+        #expect(metadata.isMotionCapableHeadphoneConnectedAtSave == true)
+        #expect(workout.sourceMetadata?.contains(Self.namedAirPods.rawPortName ?? "-") == false)
+    }
+
     // MARK: - Why a session got no motion
 
     @Test(
@@ -267,6 +362,13 @@ struct HeadphoneMotionPresenceTests {
 
     /// The production climber's route at start and save: no headphone-class output at all.
     nonisolated static let noOutput = HeadphoneAudioRouteSnapshot.none
+
+    nonisolated static let namedAirPods = HeadphoneAudioRouteSnapshot(
+        rawPortName: "Sam's AirPods Pro",
+        rawPortType: "BluetoothA2DPOutput",
+        family: .airPodsPro,
+        isHeadphoneClassOutputConnected: true
+    )
 
     nonisolated static let thirdPartyBuds = HeadphoneAudioRouteSnapshot(
         rawPortName: "Buds",

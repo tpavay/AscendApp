@@ -413,7 +413,8 @@
           never sent to analytics - only a bucketed family (AirPods Pro / AirPods
           Max / AirPods / Beats / other / unknown) and a connected/not boolean
           reach Firebase Analytics and Mixpanel, under the Fitness declaration
-          above.
+          above. A routine's record keeps the family, port type and
+          connected/not boolean only, never the raw name.
 
           Also covers the headphone motion diagnostics stored with the same
           private climb record (HeadphoneMotionSessionDiagnostics in

@@ -232,7 +232,6 @@ final class HeadphoneMotionSessionService {
         let pausedAt = Date()
         duration = activeDuration(at: pausedAt)
         pauseStartedAt = pausedAt
-        lastMotionUpdateAt = nil
         markTrackingAvailable(at: pausedAt)
         status = .paused
         durationTimer?.invalidate()
@@ -273,8 +272,9 @@ final class HeadphoneMotionSessionService {
         let finalTrackingIntegrity = trackingIntegrity
         var finalDiagnostics = diagnostics
         finalDiagnostics.motionAccessAtStop = motionAccess()
-        finalDiagnostics.wasReceivingMotionAtStop = lastMotionUpdateAt.map {
-            stoppedAt.timeIntervalSince($0) < Self.motionStallInterval
+        let lastSamplingAt = pauseStartedAt ?? stoppedAt
+        finalDiagnostics.wasReceivingMotionAtStop = isConnected && lastMotionUpdateAt.map {
+            lastSamplingAt.timeIntervalSince($0) < Self.motionStallInterval
         } ?? false
 
         status = .stopping

@@ -23,7 +23,8 @@ struct HeadphoneMotionSessionDiagnostics: Codable, Equatable, Sendable {
     var streamRestarts = 0
     /// Stream errors by `HeadphoneMotionStreamError` name.
     var streamErrors: [String: Int]?
-    /// Whether motion was still arriving in the stall window before the climber stopped.
+    /// Whether motion was still arriving in the stall window before the climber stopped, or paused
+    /// when the session ended while paused.
     var wasReceivingMotionAtStop = false
     /// `utsname.machine`, such as `iPhone17,1`: the exact model, which `UIDevice.model` is not.
     var deviceHardware: String?

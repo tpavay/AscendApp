@@ -32,9 +32,9 @@ A session resumed after the app was killed reopens without a countdown, so it is
 |---|---|
 | `sampleCount`, `didHeadphoneMotionDataFlow` | How many motion samples arrived. |
 | `noMotionReason` | Present only when no sample arrived (`HeadphoneMotionAbsenceReason`). |
-| `headphoneRouteAtStart`, `headphoneRouteAtSave` | The audio output: `family` and whether it was headphone-class. |
+| `headphoneRouteAtStart`, `headphoneRouteAtSave` | The audio output: `family` and whether it was headphone-class. A routine stores no raw headphone name, because the name commonly carries the climber's own. |
 | `isMotionCapableHeadphoneConnectedAtStart` | The probe saw motion before the countdown. On climbs saved before December 2026 this is device support and always `true`, so ignore it there. |
-| `isMotionCapableHeadphoneConnectedAtSave` | Motion was still arriving in the four seconds before stop. The same caveat applies to older climbs. |
+| `isMotionCapableHeadphoneConnectedAtSave` | Motion was still arriving in the four seconds before stop, or before the pause when the session ended paused. The same caveat applies to older climbs. |
 | `motionDiagnostics.motionAccessAtStart`, `motionAccessAtStop` | The Motion & Fitness answer: `authorized`, `denied`, `restricted` or `not_determined`. |
 | `motionDiagnostics.presenceProbe` | `presence`, `firstMotionAfterSeconds` and the probe's `streamError`. |
 | `motionDiagnostics.firstMotionAfterSeconds` | Seconds from recording start to the first motion update. |
