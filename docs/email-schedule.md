@@ -30,6 +30,7 @@ A climber gets at most one capped email per day on their own clock.
 The day is the date at the moment the worker sends, in the zone below, and it is held in `users/{uid}/email_days/{YYYY-MM-DD}`.
 
 - **Recaps reserve their morning.** A recap sweep that runs before a climber's 9:00 writes the day as `reserved` for that recap, so an announcement processed earlier that day is pushed to the next day rather than taking the recap's slot.
+  A later sweep that finds the recap will not go out after all (the climber came back, unsubscribed, or its window was missed) gives the reservation back.
 - **The worker claims the day** before it renders a capped email, in a transaction.
   It may take a day nobody holds, a day its own email already holds, or a day reserved (not yet claimed) by a lower-priority email.
   A sent or claimed day is never taken over.
