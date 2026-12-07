@@ -100,6 +100,47 @@ struct LogClimbEvidenceTests {
         }
     }
 
+    @Test("Floors take a decimal point on the keypad, and steps never show one")
+    func floorsTakeADecimalPoint() async throws {
+        let viewModel = LogClimbViewModel(now: Self.now)
+        viewModel.select(unit: .floors)
+        viewModel.focusedField = .amount
+        [1, 2].forEach { viewModel.press(digit: $0) }
+        viewModel.pressDecimalSeparator()
+        viewModel.press(digit: 5)
+        viewModel.focusedField = .time
+        [5, 0, 0].forEach { viewModel.press(digit: $0) }
+        viewModel.focusedField = .amount
+
+        try await RenderedScreen.host(
+            LogClimbView(viewModel: viewModel)
+                .environment(AuthenticationViewModel())
+                .modelContainer(try Self.container())
+        ) { screen in
+            let point = Locale.autoupdatingCurrent.decimalSeparator ?? "."
+            let copy = try await screen.copy { $0.contains("12\(point)5") }
+
+            #expect(copy.contains("12\(point)5"), "\(copy)")
+            #expect(copy.contains("decimal point"), "the key is on the pad while floors are typed: \(copy)")
+            #expect(viewModel.input.floors == 12.5)
+            #expect(viewModel.input.steps == 200)
+            #expect(viewModel.canSave(now: Self.now))
+
+            let texts = try await screen.texts()
+            let zero = try #require(texts.first { $0.text == "0" }?.frame, "\(texts.map(\.text))")
+            let separator = try #require(texts.first { $0.text == "Decimal point" }?.frame, "\(texts.map(\.text))")
+            #expect(abs(separator.midY - zero.midY) < 1, "the point sits on the zero's row: \(separator) \(zero)")
+            #expect(separator.maxX < zero.minX, "left of zero, where a phone pad puts it: \(separator) \(zero)")
+            try screen.photograph(named: "log-climb-14-decimal-floors")
+
+            viewModel.select(unit: .steps)
+            try await screen.settle(RenderedScreen.Settle.turns(20))
+            let stepsCopy = try await screen.copy { !$0.contains("decimal point") }
+            #expect(!stepsCopy.contains("decimal point"), "steps are whole, so the key is gone: \(stepsCopy)")
+            try screen.photograph(named: "log-climb-15-steps-no-decimal")
+        }
+    }
+
     @Test("A pace between the ceiling and the line says the climb saves and stays off the boards")
     func aPaceOverTheCeilingSaysSo() async throws {
         // A returning climber with a long Same as chip, which once stacked the chip row and pushed

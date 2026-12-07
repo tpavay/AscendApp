@@ -15,6 +15,9 @@ struct LiveClimbMetricColumn: View {
     /// climber's own history under a leaderboard placing - the same order the
     /// in-app panel puts them in - and floors under the step count.
     var secondary: String?
+    /// The text whose width `secondary` is held to, when the row cannot let the second line
+    /// widen the column: the line shrinks into it instead.
+    var secondaryWidthTemplate: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -32,12 +35,25 @@ struct LiveClimbMetricColumn: View {
             }
 
             if let secondary {
-                Text(secondary)
-                    .font(.system(size: 9, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                if let secondaryWidthTemplate {
+                    secondaryText(secondaryWidthTemplate)
+                        .hidden()
+                        .accessibilityHidden(true)
+                        .overlay(alignment: .leading) {
+                            secondaryText(secondary)
+                        }
+                } else {
+                    secondaryText(secondary)
+                }
             }
         }
+    }
+
+    private func secondaryText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white.opacity(0.62))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
     }
 }

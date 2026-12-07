@@ -724,7 +724,8 @@ struct EditWorkoutView: View {
         }
         
         let steps = Int(stepsValue) ?? 0
-        let floors = Workout.stepsToFloors(steps)
+        // A climb typed in floors keeps the floors it was typed with until its steps change.
+        let floors = steps == workout.steps ? workout.floors : Workout.stepsToFloors(steps)
         
         ensureHighlightSelectionIsValid()
         isSaving = true

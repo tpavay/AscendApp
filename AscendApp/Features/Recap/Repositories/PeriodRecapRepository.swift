@@ -106,7 +106,7 @@ enum PeriodRecapParser {
             percentileBand: nonEmpty(data["percentileBand"]),
             climbs: max(int(data["climbs"]) ?? 0, 0),
             steps: max(int(data["steps"]) ?? 0, 0),
-            floors: max(int(data["floors"]) ?? 0, 0),
+            floors: max(double(data["floors"]) ?? 0, 0),
             previousClimbs: int(data["previousClimbs"]),
             previousSteps: int(data["previousSteps"]),
             awardRank: positiveInt(data["awardRank"]),
@@ -133,6 +133,16 @@ enum PeriodRecapParser {
     private static func positiveInt(_ value: Any?) -> Int? {
         guard let value = int(value), value > 0 else { return nil }
         return value
+    }
+
+    private static func double(_ value: Any?) -> Double? {
+        switch value {
+        case let value as Double: value.isFinite ? value : nil
+        case let value as Int: Double(value)
+        case let value as Int64: Double(value)
+        case let value as NSNumber: value.doubleValue.isFinite ? value.doubleValue : nil
+        default: nil
+        }
     }
 
     private static func int(_ value: Any?) -> Int? {

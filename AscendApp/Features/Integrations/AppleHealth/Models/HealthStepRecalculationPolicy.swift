@@ -35,7 +35,7 @@ enum HealthStepRecalculationPolicy {
         let start: Date
         let duration: TimeInterval
         let steps: Int
-        let floors: Int
+        let floors: Double
         /// What the ledger says this workout imported as.
         let importedSteps: Int?
     }
@@ -84,7 +84,7 @@ enum HealthStepRecalculationPolicy {
         // The workout's own step statistic was never read through the window.
         if let own = workout.steps, own > 0 { return .keep(.workoutOwnSteps) }
         // A climb logged in floors, or edited, no longer carries floors derived from its steps.
-        guard climb.floors == FloorsClimbed.count(forSteps: climb.steps) else {
+        guard FloorsClimbed.isDerived(floors: climb.floors, fromSteps: climb.steps) else {
             return .keep(.edited)
         }
         guard let whole = reading.wholeSampleSteps, whole > 0,

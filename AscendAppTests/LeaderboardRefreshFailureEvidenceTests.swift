@@ -113,7 +113,7 @@ struct LeaderboardRefreshFailureEvidenceTests {
             periodKey: period.key,
             periodStartAt: period.startAt,
             totalSteps: steps,
-            totalFloors: steps / 16,
+            totalFloors: Double(steps) / 16,
             totalWorkouts: 4,
             totalDuration: 7_200,
             stepsPerMinute: 62,

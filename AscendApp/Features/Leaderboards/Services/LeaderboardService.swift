@@ -167,7 +167,7 @@ final class LeaderboardService {
             }
         )
         descriptor.propertiesToFetch = [
-            \.id, \.date, \.duration, \.steps, \.floors, \.sourceRawValue, \.leaderboardStatusRawValue
+            \.id, \.date, \.duration, \.steps, \.wholeFloors, \.exactFloors, \.sourceRawValue, \.leaderboardStatusRawValue
         ]
         let after = try requireContext().fetch(descriptor).map(LeaderboardWorkoutSnapshot.init(workout:))
 

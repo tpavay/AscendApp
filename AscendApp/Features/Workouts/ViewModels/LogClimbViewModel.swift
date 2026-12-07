@@ -114,9 +114,14 @@ final class LogClimbViewModel {
 
     var unit: LoggedClimbInput.Unit { input.unit }
 
-    /// The big number: `3,200`, or empty while nothing is typed.
+    /// The big number: `3,200`, `12.5` floors, or empty while nothing is typed.
     var amountDisplay: String {
-        input.amount.map { $0.formatted() } ?? ""
+        input.amountDisplay()
+    }
+
+    /// Whether the keypad offers a decimal point: only for floors, which can be partly climbed.
+    var acceptsDecimal: Bool {
+        focusedField == .amount && input.unit.acceptsDecimal
     }
 
     var timeDisplay: String { input.timeEntry.display }
@@ -172,6 +177,11 @@ final class LogClimbViewModel {
         case nil:
             break
         }
+    }
+
+    func pressDecimalSeparator() {
+        guard focusedField == .amount else { return }
+        input.appendDecimalSeparator()
     }
 
     func pressDelete() {

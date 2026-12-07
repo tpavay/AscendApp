@@ -131,7 +131,13 @@ class Workout {
     var date: Date
     var duration: TimeInterval // Duration in seconds
     var steps: Int // Total steps climbed
-    var floors: Int // Total floors climbed
+    /// Floors climbed, rounded to a whole floor: the column every build before `AscendSchemaV8`
+    /// wrote under the name `floors`. Still written, so the store stays coherent, and read only for
+    /// a row that predates `exactFloors`. Read `floors`, never this.
+    @Attribute(originalName: "floors") var wholeFloors: Int
+    /// Floors climbed exactly - 12.5 for a climber who stopped halfway up the thirteenth. Nil on a
+    /// row saved before decimal floors, whose whole count is the honest figure for it.
+    var exactFloors: Double?
     var stepsPerFloor: Int // Snapshot of conversion rate at workout creation (for historical accuracy)
     var notes: String
     var createdAt: Date
@@ -251,14 +257,15 @@ class Workout {
         weightConfiguration?.totalWeight ?? 0
     }
 
-    init(name: String = "", date: Date = Date(), duration: TimeInterval, steps: Int, floors: Int, stepsPerFloor: Int = Workout.defaultStepsPerFloor, notes: String = "", avgHeartRate: Int? = nil, maxHeartRate: Int? = nil, caloriesBurned: Int? = nil, effortRating: Double? = nil, heartRateTimeSeries: [HeartRateDataPoint]? = nil, averageMETs: Double? = nil, source: WorkoutSource, deviceModel: String? = nil, sourceMetadata: String? = nil, healthKitUUID: String? = nil, hevyWorkoutId: String? = nil, photos: [Photo] = [], highlightedPhotoId: UUID? = nil, weightConfiguration: WeightConfiguration? = nil) {
+    init(name: String = "", date: Date = Date(), duration: TimeInterval, steps: Int, floors: Double, stepsPerFloor: Int = Workout.defaultStepsPerFloor, notes: String = "", avgHeartRate: Int? = nil, maxHeartRate: Int? = nil, caloriesBurned: Int? = nil, effortRating: Double? = nil, heartRateTimeSeries: [HeartRateDataPoint]? = nil, averageMETs: Double? = nil, source: WorkoutSource, deviceModel: String? = nil, sourceMetadata: String? = nil, healthKitUUID: String? = nil, hevyWorkoutId: String? = nil, photos: [Photo] = [], highlightedPhotoId: UUID? = nil, weightConfiguration: WeightConfiguration? = nil) {
         let createdAt = Date()
         self.id = UUID()
         self.name = name.isEmpty ? "Workout" : name
         self.date = date
         self.duration = duration
         self.steps = steps
-        self.floors = floors
+        self.wholeFloors = Workout.wholeFloors(for: floors)
+        self.exactFloors = floors
         self.stepsPerFloor = stepsPerFloor
         self.notes = notes
         self.createdAt = createdAt
@@ -289,6 +296,22 @@ class Workout {
         self.sourceLinks = []
         self.participations = []
         self.weightConfiguration = weightConfiguration
+    }
+
+    /// Floors climbed. Decimal: a climber can stop partway up a floor, unlike a step.
+    var floors: Double {
+        get { exactFloors ?? Double(wholeFloors) }
+        set {
+            exactFloors = newValue
+            wholeFloors = Workout.wholeFloors(for: newValue)
+        }
+    }
+
+    /// The whole-floor mirror of an exact count. A value no climb can hold reads as none rather
+    /// than trapping on the conversion.
+    static func wholeFloors(for floors: Double) -> Int {
+        guard floors.isFinite, floors > 0, floors < Double(Int32.max) else { return 0 }
+        return Int(floors.rounded())
     }
 
     var remoteSyncStatus: WorkoutRemoteSyncStatus {
@@ -522,14 +545,14 @@ class Workout {
     
     // MARK: - Metric Conversion Helpers
     
-    /// Converts steps to floors using Ascend's fixed conversion rate, rounded to whole numbers.
-    static func stepsToFloors(_ steps: Int, stepsPerFloor: Int = Workout.defaultStepsPerFloor) -> Int {
+    /// Converts steps to floors using Ascend's fixed conversion rate, exactly: 200 steps is 12.5.
+    static func stepsToFloors(_ steps: Int, stepsPerFloor: Int = Workout.defaultStepsPerFloor) -> Double {
         FloorsClimbed.count(forSteps: steps, stepsPerFloor: stepsPerFloor)
     }
-    
-    /// Converts floors to steps using Ascend's fixed conversion rate.
-    static func floorsToSteps(_ floors: Int, stepsPerFloor: Int = Workout.defaultStepsPerFloor) -> Int {
-        return floors * stepsPerFloor
+
+    /// Converts floors to steps using Ascend's fixed conversion rate, to the nearest whole step.
+    static func floorsToSteps(_ floors: Double, stepsPerFloor: Int = Workout.defaultStepsPerFloor) -> Int {
+        FloorsClimbed.steps(forFloors: floors, stepsPerFloor: stepsPerFloor)
     }
 
     /// Generates a default workout name based on time of day

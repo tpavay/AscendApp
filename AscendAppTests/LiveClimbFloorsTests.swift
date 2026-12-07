@@ -7,21 +7,21 @@ import Testing
 /// Floors climbed, as every live surface states them while a climb is running.
 ///
 /// The number on screen has to be the one the saved workout carries - `Workout.floors` is what
-/// the weekly recap and the leaderboard totals sum - so these pin the conversion at each floor
-/// boundary, and then that a running session, a finished one and one restored after the app was
-/// killed all read it the same way.
+/// the weekly recap and the leaderboard totals sum - so these pin the conversion, which is exact
+/// because a climber can stop partway up a floor, and then that a running session, a finished one
+/// and one restored after the app was killed all read it the same way.
 @MainActor
 struct LiveClimbFloorsTests {
     // MARK: - The definition
 
     @Test(
-        "A floor turns over at half a floor of steps",
+        "Floors are the steps over sixteen, never rounded",
         arguments: [
-            (0, 0), (1, 0), (7, 0), (8, 1), (15, 1), (16, 1), (23, 1), (24, 2), (31, 2), (32, 2),
-            (39, 2), (40, 3), (1_000, 63), (1_576, 99), (20_000, 1_250),
+            (0, 0.0), (1, 0.0625), (8, 0.5), (16, 1.0), (24, 1.5), (40, 2.5),
+            (1_000, 62.5), (1_576, 98.5), (20_000, 1_250.0),
         ]
     )
-    func floorsTurnOverAtTheHalfFloor(steps: Int, floors: Int) {
+    func floorsAreTheExactStepsOverSixteen(steps: Int, floors: Double) {
         #expect(FloorsClimbed.count(forSteps: steps) == floors)
     }
 
@@ -31,7 +31,7 @@ struct LiveClimbFloorsTests {
         #expect(Workout.defaultStepsPerFloor == FloorsClimbed.stepsPerFloor)
 
         for steps in 0...50_000 {
-            let saved = Int((Double(steps) / 16).rounded())
+            let saved = Double(steps) / 16
             guard FloorsClimbed.count(forSteps: steps) == saved, Workout.stepsToFloors(steps) == saved else {
                 Issue.record("\(steps) steps: live \(FloorsClimbed.count(forSteps: steps)), workout \(Workout.stepsToFloors(steps)), saved rule \(saved)")
                 return
@@ -45,13 +45,14 @@ struct LiveClimbFloorsTests {
         #expect(FloorsClimbed.count(forSteps: 1_000, stepsPerFloor: -16) == 0)
     }
 
-    @Test("The phrase counts one floor in the singular and groups thousands")
+    @Test("The phrase counts one floor in the singular, groups thousands and shows a part floor")
     func thePhraseAgreesWithItsCount() {
         #expect(FloorsClimbed.phrase(0) == "0 floors")
         #expect(FloorsClimbed.phrase(1) == "1 floor")
         #expect(FloorsClimbed.phrase(2) == "2 floors")
         #expect(FloorsClimbed.phrase(1_250) == "\(1_250.formatted()) floors")
-        #expect(FloorsClimbed.phrase(forSteps: 8) == "1 floor")
+        #expect(FloorsClimbed.phrase(forSteps: 16) == "1 floor")
+        #expect(FloorsClimbed.phrase(forSteps: 8) == "\(0.5.formatted()) floors")
     }
 
     // MARK: - The Live Activity
@@ -70,8 +71,8 @@ struct LiveClimbFloorsTests {
             climbPhotoURLString: nil,
             updatedAt: Date(timeIntervalSince1970: 1_787_957_195)
         )
-        #expect(state.floors == 63)
-        #expect(state.floorsLabel == "63 floors")
+        #expect(state.floors == 62.5)
+        #expect(state.floorsLabel == "\(62.5.formatted()) floors")
 
         let stored = try #require(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any]
@@ -86,8 +87,8 @@ struct LiveClimbFloorsTests {
             LiveClimbActivityAttributes.ContentState.self,
             from: Data(stored.utf8)
         )
-        #expect(state.floors == 31)
-        #expect(state.floorsLabel == "31 floors")
+        #expect(state.floors == 31.0625)
+        #expect(state.floorsLabel == "\(31.1.formatted()) floors")
     }
 
     // MARK: - A running session
@@ -98,7 +99,7 @@ struct LiveClimbFloorsTests {
         let (viewModel, motionSession) = Self.session(goal: JustClimbGoal(kind: .open))
         viewModel.start(modelContext: container.mainContext)
 
-        for (steps, floors) in [(0, 0), (7, 0), (8, 1), (23, 1), (24, 2), (999, 62), (1_000, 63)] {
+        for (steps, floors) in [(0, 0.0), (8, 0.5), (16, 1.0), (24, 1.5), (1_000, 62.5)] {
             motionSession.stepCount = steps
             #expect(viewModel.displayedFloors == floors, "\(steps) steps")
             #expect(viewModel.displayedFloors == Workout.stepsToFloors(viewModel.totalRecordedSteps))
@@ -116,7 +117,7 @@ struct LiveClimbFloorsTests {
         let standingStill = viewModel.displayedFloors
         motionSession.duration = 900
         #expect(viewModel.displayedFloors == standingStill)
-        #expect(standingStill == 63)
+        #expect(standingStill == 62.5)
     }
 
     @Test("Floors stop at the summit with the step count, however far the sensor runs on")
@@ -127,7 +128,7 @@ struct LiveClimbFloorsTests {
 
         motionSession.stepCount = 1_700
         #expect(viewModel.totalRecordedSteps == 1_576)
-        #expect(viewModel.displayedFloors == 99, "1,576 steps is 98.5 floors, which the saved workout rounds to 99")
+        #expect(viewModel.displayedFloors == 98.5, "1,576 steps is 98.5 floors, and the saved workout carries the same")
     }
 
     // MARK: - The saved workout
@@ -190,7 +191,7 @@ struct LiveClimbFloorsTests {
         // One way out of a killed session: saved straight from the recovery prompt.
         let recovered = ActiveHeadphoneWorkoutDraftSaver.makeRecoveredWorkout(from: draft, deviceModel: "iPhone")
         #expect(recovered.steps == 1_000)
-        #expect(recovered.floors == 63, "1,000 steps is 62.5 floors")
+        #expect(recovered.floors == 62.5, "1,000 steps is 62.5 floors")
 
         // The other: resumed, and climbed on from.
         let (viewModel, motionSession) = Self.session(goal: JustClimbGoal(kind: .open), recoveredDraft: draft)
@@ -206,7 +207,7 @@ struct LiveClimbFloorsTests {
         #expect(viewModel.displayedFloors == recovered.floors, "resumed or saved, the restored climb states one figure")
 
         motionSession.stepCount = 1_016
-        #expect(viewModel.displayedFloors == 64)
+        #expect(viewModel.displayedFloors == 63.5)
     }
 
     // MARK: - Fixtures

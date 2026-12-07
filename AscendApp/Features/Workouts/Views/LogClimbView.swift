@@ -84,7 +84,10 @@ struct LogClimbView: View {
                     if viewModel.focusedField != nil {
                         LogClimbKeypad(
                             onDigit: { viewModel.press(digit: $0) },
-                            onDelete: { viewModel.pressDelete() }
+                            onDelete: { viewModel.pressDelete() },
+                            onDecimalSeparator: viewModel.acceptsDecimal
+                                ? { viewModel.pressDecimalSeparator() }
+                                : nil
                         )
                         .disabled(viewModel.isSaving)
                         .transition(.move(edge: .bottom).combined(with: .opacity))

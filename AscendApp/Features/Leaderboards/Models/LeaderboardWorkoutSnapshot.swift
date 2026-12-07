@@ -5,7 +5,7 @@ struct LeaderboardWorkoutSnapshot: Equatable, Sendable, Identifiable {
     let date: Date
     let duration: TimeInterval
     let steps: Int
-    let floors: Int
+    let floors: Double
     /// Whether the climb is on the boards at all. A climb the pace check keeps off them adds
     /// nothing to the optimistic overlay, so a climber is never shown a total the server will not
     /// rank them on.
@@ -19,7 +19,7 @@ struct LeaderboardWorkoutSnapshot: Equatable, Sendable, Identifiable {
         date: Date,
         duration: TimeInterval,
         steps: Int,
-        floors: Int,
+        floors: Double,
         countsTowardLeaderboards: Bool = true,
         sessionKind: SessionDedupe.Kind? = .live
     ) {

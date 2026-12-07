@@ -199,7 +199,7 @@ struct LiveClimbJustMeView: View {
 
     /// Floors climbed so far, on the definition the saved workout will carry.
     private var floorsCard: some View {
-        statCard(value: viewModel.displayedFloors.formatted(), label: "FLOORS")
+        statCard(value: FloorsClimbed.formatted(viewModel.displayedFloors), label: "FLOORS")
     }
 
     /// The grid's top-left box: elapsed time for every goal type except a duration goal,

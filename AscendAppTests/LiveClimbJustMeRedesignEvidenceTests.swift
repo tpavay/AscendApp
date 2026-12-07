@@ -64,7 +64,7 @@ struct LiveClimbJustMeRedesignEvidenceTests {
             #expect(text.contains("elapsed"))
             #expect(text.contains("current rank"))
             #expect(text.contains("floors"))
-            #expect(text.contains("19"), "300 steps at sixteen a floor is 18.75, which the saved workout rounds to 19: \(text)")
+            #expect(text.contains("18.8"), "300 steps at sixteen a floor is 18.75, drawn to a tenth: \(text)")
 
             // The word "pace" is gone entirely - each value is labeled directly instead.
             #expect(!text.contains("pace"), "the word \"pace\" must not appear anywhere: \(text)")
@@ -138,7 +138,7 @@ struct LiveClimbJustMeRedesignEvidenceTests {
             (viewModel.liveHeartRateStatus != nil) == heartRateConnected,
             "the view model's own heart-rate status must match the strap fixture before rendering"
         )
-        #expect(viewModel.displayedFloors == 19, "300 steps at sixteen a floor, rounded as the saved workout rounds")
+        #expect(viewModel.displayedFloors == 18.75, "300 steps at sixteen a floor, exactly as the saved workout stores it")
 
         try await RenderedScreen.host(
             LiveClimbSessionView(viewModel: viewModel)
@@ -162,7 +162,7 @@ struct LiveClimbJustMeRedesignEvidenceTests {
                 allTexts.first { $0.text == label }?.frame
             }
 
-            var alwaysPresent = ["ELAPSED", "CURRENT RANK", "CURRENT", "AVERAGE", "FLOORS", "19", "12:34", "End attempt"]
+            var alwaysPresent = ["ELAPSED", "CURRENT RANK", "CURRENT", "AVERAGE", "FLOORS", "18.8", "12:34", "End attempt"]
             if heartRateConnected {
                 alwaysPresent.append("HEART RATE")
             }
@@ -180,7 +180,7 @@ struct LiveClimbJustMeRedesignEvidenceTests {
             let elapsed = exact("ELAPSED")
             let rank = exact("CURRENT RANK")
             let floors = exact("FLOORS")
-            let floorsValue = exact("19")
+            let floorsValue = exact("18.8")
             let paceCurrent = exact("CURRENT")
             let paceAverage = exact("AVERAGE")
             let heartRate = heartRateConnected ? exact("HEART RATE") : nil

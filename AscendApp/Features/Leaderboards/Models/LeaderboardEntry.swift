@@ -91,7 +91,7 @@ struct FirestoreLeaderboardStats: Equatable, Sendable {
     let periodKey: String
     let periodStartAt: Date
     let totalSteps: Int
-    let totalFloors: Int
+    let totalFloors: Double
     let totalWorkouts: Int
     let totalDuration: Double
     let stepsPerMinute: Double
@@ -120,7 +120,7 @@ struct FirestoreLeaderboardStats: Equatable, Sendable {
         periodKey: String,
         periodStartAt: Date,
         totalSteps: Int,
-        totalFloors: Int,
+        totalFloors: Double,
         totalWorkouts: Int,
         totalDuration: Double,
         stepsPerMinute: Double,
@@ -169,7 +169,7 @@ struct FirestoreLeaderboardStats: Equatable, Sendable {
         periodKey: String,
         periodStartAt: Date,
         totalSteps: Int,
-        totalFloors: Int,
+        totalFloors: Double,
         totalWorkouts: Int,
         totalDuration: Double,
         stepsPerMinute: Double,

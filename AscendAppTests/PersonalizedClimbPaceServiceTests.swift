@@ -132,6 +132,6 @@ struct PersonalizedClimbPaceServiceTests {
     }
 
     private func workout(steps: Int, minutes: Double) -> Workout {
-        Workout(duration: minutes * 60, steps: steps, floors: steps / 16, source: .headphoneMotion)
+        Workout(duration: minutes * 60, steps: steps, floors: Double(steps) / 16, source: .headphoneMotion)
     }
 }

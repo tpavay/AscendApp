@@ -10,9 +10,10 @@ import SwiftData
 /// has run - `LeaderboardCurrentUserReconciler` overlays it onto the fetched board.
 @Model
 final class LeaderboardStats {
-    /// 4: totals count a long unmeasured climb again (the sustained limit was removed), so rows
-    /// cached under 3 are rebuilt. 3 counted a session recorded twice once.
-    static let currentSchemaVersion = 4
+    /// 5: floors are decimal - a climb's exact floors, never rounded to a whole floor - so rows
+    /// cached under 4 are rebuilt with exact totals. 4: totals count a long unmeasured climb again
+    /// (the sustained limit was removed). 3 counted a session recorded twice once.
+    static let currentSchemaVersion = 5
 
     var id: UUID
     var userId: String
@@ -22,7 +23,12 @@ final class LeaderboardStats {
     var schemaVersion: Int
 
     var totalSteps: Int
-    var totalFloors: Int
+    /// The floors total rounded to a whole floor: the column every build before `AscendSchemaV8`
+    /// wrote under the name `totalFloors`. Read `totalFloors`, never this.
+    @Attribute(originalName: "totalFloors") var wholeTotalFloors: Int
+    /// The exact floors total. Nil on a row cached before decimal floors, which
+    /// `currentSchemaVersion` rebuilds the next time its board is read.
+    var exactTotalFloors: Double?
     var totalWorkouts: Int
     var totalDuration: TimeInterval
     var averageStepsPerMinute: Double
@@ -30,20 +36,12 @@ final class LeaderboardStats {
 
     var lastUpdated: Date
 
-    /// Vestigial: bookkeeping for the device-side publish path that issue #307 removed.
-    /// Still written, never read. Dropping them is a stored-shape change, so it needs a
-    /// `VersionedSchema` and a stage in `AscendMigrationPlan` (see `ascend-data-migration`)
-    /// - deliberately not folded into a security fix. Remove by 2026-11-01, or with the
-    /// next migration that touches this model, whichever comes first.
-    var lastSyncedToFirestore: Date?
-    var needsSync: Bool
-
     init(
         userId: String,
         timeFrame: LeaderboardTimeFrame,
         period: LeaderboardPeriod,
         totalSteps: Int = 0,
-        totalFloors: Int = 0,
+        totalFloors: Double = 0,
         totalWorkouts: Int = 0,
         totalDuration: TimeInterval = 0,
         stepsPerMinute: Double = 0
@@ -55,14 +53,21 @@ final class LeaderboardStats {
         self.periodStartAt = period.startAt
         self.schemaVersion = Self.currentSchemaVersion
         self.totalSteps = totalSteps
-        self.totalFloors = totalFloors
+        self.wholeTotalFloors = Workout.wholeFloors(for: totalFloors)
+        self.exactTotalFloors = totalFloors
         self.totalWorkouts = totalWorkouts
         self.totalDuration = totalDuration
         self.averageStepsPerMinute = stepsPerMinute
         self.averageFloorsPerMinute = 0
         self.lastUpdated = Date()
-        self.lastSyncedToFirestore = nil
-        self.needsSync = true
+    }
+
+    var totalFloors: Double {
+        get { exactTotalFloors ?? Double(wholeTotalFloors) }
+        set {
+            exactTotalFloors = newValue
+            wholeTotalFloors = Workout.wholeFloors(for: newValue)
+        }
     }
 
     var timeFrameEnum: LeaderboardTimeFrame {
@@ -94,7 +99,6 @@ final class LeaderboardStats {
         stepsPerMinute = aggregate.stepsPerMinute
         averageFloorsPerMinute = aggregate.floorsPerMinute
         lastUpdated = updatedAt
-        needsSync = true
     }
 
     func reset(for period: LeaderboardPeriod, updatedAt: Date = Date()) {
@@ -119,7 +123,6 @@ final class LeaderboardStats {
         stepsPerMinute = recalculated.stepsPerMinute
         averageFloorsPerMinute = recalculated.floorsPerMinute
         lastUpdated = updatedAt
-        needsSync = true
     }
 
     func value(for metric: LeaderboardMetric) -> Double {

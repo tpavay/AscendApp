@@ -17,8 +17,9 @@ struct HealthWorkoutRecordSchemaMigrationTests {
 
     @Test
     func theLiveSchemaIsTheOneTheStageEndsAt() {
-        #expect(AscendLocalStore.currentSchema is AscendSchemaV7.Type)
-        #expect(AscendMigrationPlan.schemas.last is AscendSchemaV7.Type)
+        #expect(AscendMigrationPlan.schemas.contains { $0 == AscendSchemaV7.self })
+        #expect(AscendLocalStore.currentSchema is AscendSchemaV8.Type)
+        #expect(AscendMigrationPlan.schemas.last is AscendSchemaV8.Type)
         #expect(AscendMigrationPlan.stages.count == AscendMigrationPlan.schemas.count - 1)
         #expect(AscendLocalStore.models.contains { $0 == HealthWorkoutRecord.self })
     }
@@ -30,22 +31,19 @@ struct HealthWorkoutRecordSchemaMigrationTests {
         let healthID = UUID()
 
         try Self.seedPreviousStore(at: storeURL) { context in
-            let live = Workout(
-                name: "Empire State", date: Self.sessionStart, duration: 2_347, steps: 3_042,
-                floors: 190, source: .headphoneMotion
+            let live = AscendSchemaV7.Workout(
+                id: liveID, name: "Empire State", date: Self.sessionStart, duration: 2_347, steps: 3_042,
+                floors: 190, source: .headphoneMotion, leaderboardStatus: .eligible
             )
-            live.id = liveID
-            live.leaderboardStatus = .eligible
             live.notes = "Felt strong"
             context.insert(live)
 
-            let hand = Workout(
-                name: "Stair Stepper", date: Self.sessionStart.addingTimeInterval(86_400),
-                duration: 1_800, steps: 7_500, floors: 469, source: .manual
+            context.insert(
+                AscendSchemaV7.Workout(
+                    id: healthID, name: "Stair Stepper", date: Self.sessionStart.addingTimeInterval(86_400),
+                    duration: 1_800, steps: 7_500, floors: 469, source: .manual, leaderboardStatus: .excluded
+                )
             )
-            hand.id = healthID
-            hand.leaderboardStatus = .excluded
-            context.insert(hand)
         }
 
         let context = try Self.openMigratedStore(at: storeURL)
@@ -66,7 +64,7 @@ struct HealthWorkoutRecordSchemaMigrationTests {
         let storeURL = Self.makeStoreURL()
         try Self.seedPreviousStore(at: storeURL) { context in
             context.insert(
-                Workout(name: "Old", date: Self.sessionStart, duration: 1_800, steps: 3_000, floors: 187, source: .headphoneMotion)
+                AscendSchemaV7.Workout(name: "Old", date: Self.sessionStart, duration: 1_800, steps: 3_000, floors: 187, source: .headphoneMotion)
             )
         }
 

@@ -36,6 +36,7 @@ import {
   PUBLIC_IDENTITY_STATE_PENDING,
   PUBLIC_IDENTITY_STATE_PUBLISHED,
 } from "./publicIdentity.js";
+import {roundedFloorsTotal} from "./leaderboardStats.js";
 
 export const LEADERBOARD_RESULTS_COLLECTION = "leaderboard_results";
 export const LEADERBOARD_PLACINGS_COLLECTION = "placings";
@@ -169,7 +170,7 @@ export function standingRowFromData(
     userId,
     totalSteps,
     totalWorkouts: numberValue(data.totalWorkouts),
-    totalFloors: numberValue(data.totalFloors),
+    totalFloors: floorsValue(data.totalFloors),
     lastUpdated: timestampDate(data.lastUpdated) ?? new Date(0),
     identity: placingIdentity(data),
   };
@@ -267,6 +268,7 @@ export function summarizePeriodStandings(
     community.floors += row.totalFloors;
     mostClimbsCount = Math.max(mostClimbsCount, row.totalWorkouts);
   }
+  community.floors = roundedFloorsTotal(community.floors);
 
   if (mostClimbsCount <= 0) {
     return {
@@ -570,5 +572,11 @@ function stringValue(value: unknown): string | null {
 function numberValue(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ?
     Math.trunc(value) :
+    0;
+}
+
+function floorsValue(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ?
+    value :
     0;
 }

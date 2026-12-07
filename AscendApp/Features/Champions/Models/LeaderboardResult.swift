@@ -15,7 +15,7 @@ struct LeaderboardResult: Equatable, Sendable {
         let climbers: Int
         let climbs: Int
         let steps: Int
-        let floors: Int
+        let floors: Double
 
         static let empty = Community(climbers: 0, climbs: 0, steps: 0, floors: 0)
     }

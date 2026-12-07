@@ -107,15 +107,20 @@ struct PeriodRecapYourPage: View {
                 stat(value: recap.steps, label: "STEPS", gain: PeriodRecapCopy.gainLine(current: recap.steps, previous: recap.previousSteps, period: period))
             } else {
                 stat(value: recap.climbs, label: "CLIMBS", gain: PeriodRecapCopy.gainLine(current: recap.climbs, previous: recap.previousClimbs, period: period))
-                stat(value: recap.floors, label: "FLOORS", gain: nil)
+                stat(value: recap.floors, fractionDigits: FloorsClimbed.fractionDigits, label: "FLOORS", gain: nil)
             }
         }
     }
 
     private func stat(value: Int, label: String, gain: String?) -> some View {
+        stat(value: Double(value), fractionDigits: 0, label: label, gain: gain)
+    }
+
+    private func stat(value: Double, fractionDigits: Int, label: String, gain: String?) -> some View {
         VStack(spacing: 6) {
             RecapCountUpText(
                 value: value,
+                fractionDigits: fractionDigits,
                 font: .montserratBold(size: 40),
                 alignment: .center,
                 delay: 0.1,

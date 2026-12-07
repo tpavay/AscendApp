@@ -9,7 +9,7 @@ struct FirestoreWorkoutDocument: Codable, Equatable, Sendable {
     let startedAt: Date
     let durationSeconds: Double
     let steps: Int
-    let floors: Int
+    let floors: Double
     let stepsPerFloor: Int
     let notes: String
     let source: String
@@ -39,7 +39,7 @@ struct FirestoreWorkoutDocument: Codable, Equatable, Sendable {
         startedAt: Date,
         durationSeconds: Double,
         steps: Int,
-        floors: Int,
+        floors: Double,
         stepsPerFloor: Int,
         notes: String,
         source: String,

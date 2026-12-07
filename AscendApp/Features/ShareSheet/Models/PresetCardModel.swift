@@ -65,7 +65,7 @@ struct PresetCardModel: Equatable, Sendable {
                 items.append(.init(stat: stat, label: "STEPS / MIN", value: subject.stepsPerMinuteText, inlineText: "\(subject.stepsPerMinuteText) spm"))
             case .floors:
                 if let floors = subject.floorsText {
-                    items.append(.init(stat: stat, label: "FLOORS", value: floors, inlineText: "\(floors) floors"))
+                    items.append(.init(stat: stat, label: "FLOORS", value: floors, inlineText: "\(floors) \(floors == FloorsClimbed.formatted(1) ? "floor" : "floors")"))
                 }
             case .averageHeartRate:
                 if let average = subject.averageHeartRate {
