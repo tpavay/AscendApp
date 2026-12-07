@@ -134,6 +134,16 @@ final class LifecycleEventRecorder {
         )
     }
 
+    /// Reports the time zone the device clock is in, so the server can send the climber's emails
+    /// on their own morning. Throws so the caller only remembers a report that landed.
+    func recordTimeZone(_ identifier: String, expectedUserID: String) async throws {
+        try await sendLifecycleEvent(
+            type: "time_zone_observed",
+            payload: ["timeZone": identifier],
+            expectedUserID: expectedUserID
+        )
+    }
+
     private func recordPaywallEvent(
         type: String,
         placement: String,

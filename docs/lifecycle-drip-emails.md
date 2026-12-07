@@ -73,6 +73,7 @@ The welcome trial is recognised by product id, so a product that carries a trial
 Consent is the existing rule: only a recorded `lifecycleEmailsEnabled === true` (`enqueueLifecycleEmailIfAllowed`, and `isEmailJobSuppressed` at send time).
 The dedupe key is `drip-email:{type}:{uid}`, with no date in it, so each account gets each email once for life.
 The sweep checks for the job document before reading anything else, so a climber who stays inside the window across several runs costs one read.
+The paywall and free-week emails are held to one email a day per climber, so one can move to the next morning; the trial reminder is not (`docs/email-schedule.md`).
 
 The sender, the signed unsubscribe link and the environment label are the existing ones: the renderer only draws the page, and `sendTransactionalEmail` adds the headers and the label.
 Staging's `enabledEmailTypes` is `"all"`, so staging delivers all three to the captain's test accounts once their switches are on.

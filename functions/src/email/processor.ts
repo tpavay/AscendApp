@@ -8,7 +8,18 @@ import {
   transactionalEmailConfig,
 } from "./config";
 import {renderEmailContentForJob} from "./catalog";
+import {resolveClimberTimeZone} from "./climberTimeZone";
+import {
+  DAILY_EMAIL_SEND_HOUR,
+  MAX_DAILY_CAP_DEFERRALS,
+  claimDailyEmailDay,
+  dailyEmailDayKey,
+  dailyEmailRuleFor,
+  markDailyEmailDaySent,
+  releaseDailyEmailDay,
+} from "./dailyEmailCap";
 import {dripSuppressionReasonForJob} from "./dripEligibility";
+import {nextLocalDayAtHour} from "./localSendTime";
 import {isEmailJobSuppressed} from "./preferences";
 import {sendTransactionalEmail, EmailDeliveryError} from "./provider";
 import {getNextRetryDelayMs} from "./retry";
@@ -21,7 +32,14 @@ import type {EmailJobDocument} from "./types";
 const JOB_BATCH_SIZE = 25;
 const STALE_PROCESSING_MS = 15 * 60 * 1000;
 
-type JobOutcome = "sent" | "retried" | "failed" | "skipped";
+type JobOutcome = "sent" | "retried" | "failed" | "skipped" | "deferred";
+
+/** The climber's day a job holds under the one-email-a-day rule. */
+interface DailyEmailDayClaim {
+  dayKey: string;
+  dedupeKey: string;
+  uid: string;
+}
 
 /**
  * Creates a Firestore timestamp from a Date instance.
@@ -243,6 +261,102 @@ async function requeueEmailJob(
 }
 
 /**
+ * Applies the one-email-a-day rule (`dailyEmailCap.ts`) to a job about to
+ * be sent: it takes the climber's day, or gives way - to 9:00 the next
+ * morning on their clock, or for good when its type only makes sense on
+ * the day it was for.
+ * @param {DocumentReference} jobRef - Email job document reference
+ * @param {EmailJobDocument} job - Claimed email job
+ * @param {Timestamp} nowTimestamp - Current timestamp
+ * @return {Promise<DailyEmailDayClaim | null | "deferred" | "skipped">} The
+ *   day the job now holds, null for a type the rule leaves alone, or how it
+ *   gave way
+ */
+async function applyDailyEmailCap(
+  jobRef: admin.firestore.DocumentReference,
+  job: EmailJobDocument,
+  nowTimestamp: admin.firestore.Timestamp
+): Promise<DailyEmailDayClaim | null | "deferred" | "skipped"> {
+  const rule = dailyEmailRuleFor(job.type);
+  const uid = job.recipientUid;
+  if (!rule || !uid) {
+    return null;
+  }
+
+  const firestore = admin.firestore();
+  const now = nowTimestamp.toDate();
+  const timeZone = await resolveClimberTimeZone(firestore, uid);
+  const dayKey = dailyEmailDayKey(now, timeZone);
+  const claimed = await claimDailyEmailDay(firestore, {
+    dayKey,
+    dedupeKey: job.dedupeKey,
+    emailType: job.type,
+    priority: rule.priority,
+    timeZone,
+    uid,
+  });
+  if (claimed) {
+    return {dayKey, dedupeKey: job.dedupeKey, uid};
+  }
+
+  const deferrals = job.dailyCapDeferrals ?? 0;
+  if (rule.collision === "defer" && deferrals < MAX_DAILY_CAP_DEFERRALS) {
+    const readyAt = nextLocalDayAtHour(now, timeZone, DAILY_EMAIL_SEND_HOUR);
+    await jobRef.update({
+      dailyCapDeferrals: deferrals + 1,
+      processingStartedAt: null,
+      readyAt: toTimestamp(readyAt),
+      status: "queued",
+      updatedAt: nowTimestamp,
+    });
+    console.log("processEmailJobs deferred by the one-email-a-day rule", {
+      dayKey,
+      jobId: jobRef.id,
+      readyAt: readyAt.toISOString(),
+      type: job.type,
+    });
+    return "deferred";
+  }
+
+  await markJobSkipped(jobRef, nowTimestamp);
+  console.log("processEmailJobs skipped by the one-email-a-day rule", {
+    dayKey,
+    deferrals,
+    jobId: jobRef.id,
+    type: job.type,
+  });
+  return "skipped";
+}
+
+/**
+ * Runs a day-ledger update after the job's own outcome is already written.
+ * The job's status is what matters; a failed ledger write is logged, never
+ * allowed to turn a delivered email into a job error.
+ * @param {DailyEmailDayClaim | null} day - The day the job holds
+ * @param {Function} settle - The ledger update
+ * @return {Promise<void>} Resolves either way
+ */
+async function settleDailyEmailDayQuietly(
+  day: DailyEmailDayClaim | null,
+  settle: (
+    firestore: admin.firestore.Firestore,
+    input: DailyEmailDayClaim
+  ) => Promise<void>
+): Promise<void> {
+  if (!day) {
+    return;
+  }
+  try {
+    await settle(admin.firestore(), day);
+  } catch (error) {
+    console.error("processEmailJobs daily email day update failed", {
+      dayKey: day.dayKey,
+      errorMessage: serializeErrorMessage(error),
+    });
+  }
+}
+
+/**
  * Processes a claimed email job.
  * @param {DocumentReference} jobRef - Email job document reference
  * @param {EmailJobDocument} job - Claimed email job
@@ -297,6 +411,12 @@ async function processClaimedJob(
     return "skipped";
   }
 
+  // Last, so an email that was never going out holds no climber's day.
+  const day = await applyDailyEmailCap(jobRef, job, nowTimestamp);
+  if (day === "deferred" || day === "skipped") {
+    return day;
+  }
+
   const nextAttemptCount = job.attemptCount + 1;
   const unsubscribeUrl = unsubscribeUrlForJob(job);
   let renderedEmail;
@@ -312,6 +432,7 @@ async function processClaimedJob(
       serializeErrorMessage(error),
       null
     );
+    await settleDailyEmailDayQuietly(day, releaseDailyEmailDay);
     console.error("processEmailJobs invalid payload", {
       errorCode: "invalid_payload",
       jobId: jobRef.id,
@@ -340,6 +461,7 @@ async function processClaimedJob(
       status: "sent",
       updatedAt: nowTimestamp,
     });
+    await settleDailyEmailDayQuietly(day, markDailyEmailDaySent);
 
     return "sent";
   } catch (error) {
@@ -379,6 +501,7 @@ async function processClaimedJob(
       errorMessage,
       provider
     );
+    await settleDailyEmailDayQuietly(day, releaseDailyEmailDay);
     console.error("processEmailJobs failed job", {
       errorCode,
       jobId: jobRef.id,
@@ -417,6 +540,7 @@ export const processEmailJobs = onSchedule(
     let retriedCount = 0;
     let failedCount = 0;
     let skippedCount = 0;
+    let deferredCount = 0;
     let erroredCount = 0;
 
     for (const document of dueJobsSnapshot.docs) {
@@ -452,12 +576,15 @@ export const processEmailJobs = onSchedule(
         retriedCount += 1;
       } else if (outcome === "skipped") {
         skippedCount += 1;
+      } else if (outcome === "deferred") {
+        deferredCount += 1;
       } else {
         failedCount += 1;
       }
     }
 
     console.log("processEmailJobs summary", {
+      deferredCount,
       erroredCount,
       failedCount,
       queuedCount: dueJobsSnapshot.size,
