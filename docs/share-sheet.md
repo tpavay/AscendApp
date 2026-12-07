@@ -35,7 +35,8 @@ On the Curve card the `YOU` tag sits as close to the marker as it can while stay
 
 ## Floors
 
-Floors are steps divided by 16 (`FloorsClimbed.stepsPerFloor`) for a Just Climb and a routine.
+Floors are the climb's own floors for a Just Climb and a routine: steps divided by 16 (`FloorsClimbed.stepsPerFloor`), never rounded, or what the climber typed when they logged in floors.
+Every floors figure is written through `FloorsClimbed.formatted`: whole when whole, one decimal otherwise (`12.5`).
 A landmark is the one deliberate exception: it keeps its building's own floor count, scaled to the share of the climb the attempt covered, so the card reads the same number Climb Detail shows.
 That count is the published storey count, else the reference step count divided by 19.8 (`live-climb-content`), so a landmark card does not read steps divided by 16.
 Totals use steps divided by 16.

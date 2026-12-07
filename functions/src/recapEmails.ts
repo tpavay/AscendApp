@@ -253,6 +253,7 @@ import {
   referenceStepCount,
 } from "./climbDropNotifications";
 import {runWithBoundedConcurrency} from "./concurrency";
+import {formatFloors} from "./floors";
 import {localMomentIn} from "./email/birthday";
 import {resolveClimberTimeZone} from "./email/climberTimeZone";
 import {
@@ -818,17 +819,25 @@ export function percentileBand(
  * @param {number} current - This period's total
  * @param {number | null} previous - The prior period's total, if any
  * @param {string} label - Chip label, e.g. "vs last week"
+ * @param {function(number): string} format - Writes the gain; floors pass
+ *   `formatFloors`, because a floor total can be decimal
  * @return {RecapDeltaChip | undefined} The chip, only for a genuine increase
  */
 export function buildDeltaChip(
   current: number,
   previous: number | null,
-  label: string
+  label: string,
+  format: (value: number) => string = formatCount
 ): RecapDeltaChip | undefined {
   if (previous === null || current <= previous) {
     return undefined;
   }
-  return {direction: "up", label, value: formatCount(current - previous)};
+  const value = format(current - previous);
+  // A gain too small to survive the format is no gain a climber can read.
+  if (value === "0") {
+    return undefined;
+  }
+  return {direction: "up", label, value};
 }
 
 /**
@@ -1155,7 +1164,8 @@ export function buildActiveRecapEmailPayload(
     floorsDelta: buildDeltaChip(
       active.floors,
       active.previousFloors,
-      deltaLabel
+      deltaLabel,
+      formatFloors
     ),
     landmarksFinished: active.landmarksFinished,
     percentileBand: active.percentileBand ?? undefined,

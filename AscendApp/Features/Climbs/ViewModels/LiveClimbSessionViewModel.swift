@@ -415,7 +415,7 @@ final class LiveClimbSessionViewModel {
 
     /// Floors climbed so far, converted exactly as `saveWorkout` converts the finished count,
     /// so the figure on screen at the last step is the one the saved workout carries.
-    var displayedFloors: Int {
+    var displayedFloors: Double {
         Workout.stepsToFloors(totalRecordedSteps)
     }
 

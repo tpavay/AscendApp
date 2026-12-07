@@ -4,7 +4,7 @@ struct LeaderboardAggregate: Equatable, Sendable {
     static let zero = LeaderboardAggregate()
 
     var totalSteps: Int = 0
-    var totalFloors: Int = 0
+    var totalFloors: Double = 0
     var totalWorkouts: Int = 0
     var totalDuration: TimeInterval = 0
 
@@ -17,7 +17,7 @@ struct LeaderboardAggregate: Equatable, Sendable {
     var floorsPerMinute: Double {
         let minutes = totalDuration / 60
         guard minutes > 0 else { return 0 }
-        return Double(totalFloors) / minutes
+        return totalFloors / minutes
     }
 
     static func + (lhs: LeaderboardAggregate, rhs: LeaderboardAggregate) -> LeaderboardAggregate {

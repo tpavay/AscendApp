@@ -113,6 +113,14 @@ test('a fractional duration writes, because that is what the sensor flow records
   await assertSucceeds(write({durationSeconds: 2347.7563560009003, steps: 3042}));
 });
 
+test('a climb with decimal floors writes, because a climber can stop partway up a floor', async () => {
+  // 12.5 floors typed on the Log a climb keypad, and a live climb of 1,204 steps, which is 75.25
+  // floors at sixteen a floor. The rules do not type `floors`; this pins that they never start
+  // refusing the decimals every build since decimal floors writes.
+  await assertSucceeds(write({durationSeconds: 300, steps: 200, floors: 12.5, source: 'manual'}));
+  await assertSucceeds(write({durationSeconds: 1800, steps: 1204, floors: 75.25}));
+});
+
 test('an empty workout with no steps and no duration writes', async () => {
   // The cadence bound is what enforces "duration above zero whenever steps are above zero", so a
   // zero/zero document must stay writable - it tops no board and refusing it would be the rule

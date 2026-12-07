@@ -11,14 +11,24 @@ struct LoggedClimbInput: Equatable, Sendable {
     enum Unit: String, CaseIterable, Sendable {
         case steps
         case floors
+
+        /// Floors can be partly climbed, so they take a decimal; steps are always whole.
+        var acceptsDecimal: Bool {
+            self == .floors
+        }
     }
 
-    /// Longest number the keypad accepts for the amount, so a held key cannot grow past what a
+    /// Longest whole part the keypad accepts for the amount, so a held key cannot grow past what a
     /// climb can hold.
     static let maximumAmountDigits = 6
 
+    /// The separator `amountDigits` stores, whatever the climber's locale draws on the key.
+    static let storedDecimalSeparator: Character = "."
+
     var date: Date
     var unit: Unit = .steps
+    /// What was typed, digit by digit, with `.` for a decimal point: `12.5`, or `12.` between the
+    /// point and the digit after it. Never more than `FloorsClimbed.fractionDigits` decimals.
     var amountDigits: String = ""
     var timeEntry = ConsoleTimeEntry()
 
@@ -26,29 +36,35 @@ struct LoggedClimbInput: Equatable, Sendable {
         self.date = date
     }
 
-    /// The typed amount in whichever unit is selected, or nil while the field is empty.
-    var amount: Int? {
-        guard !amountDigits.isEmpty else { return nil }
-        return Int(amountDigits)
+    /// The typed amount in whichever unit is selected, or nil while the field is empty or reads
+    /// zero - `0.` on the way to `0.5` is not a climb yet.
+    var amount: Double? {
+        let digits = amountDigits.last == Self.storedDecimalSeparator
+            ? String(amountDigits.dropLast())
+            : amountDigits
+        guard !digits.isEmpty, let value = Double(digits), value.isFinite, value > 0 else { return nil }
+        return value
     }
 
-    /// Steps for the climb: typed directly, or converted from floors. Nil while nothing is typed.
+    /// Steps for the climb: typed directly, or converted from floors to the nearest whole step.
+    /// Nil while nothing is typed.
     var steps: Int? {
         guard let amount else { return nil }
         switch unit {
         case .steps:
-            return amount
+            return Int(amount)
         case .floors:
-            return Workout.floorsToSteps(amount)
+            let steps = Workout.floorsToSteps(amount)
+            return steps > 0 ? steps : nil
         }
     }
 
-    /// Floors for the climb: typed directly, or derived from steps with the shared rounding.
-    var floors: Int? {
+    /// Floors for the climb: typed directly, decimal included, or derived exactly from steps.
+    var floors: Double? {
         guard let amount else { return nil }
         switch unit {
         case .steps:
-            return Workout.stepsToFloors(amount)
+            return Workout.stepsToFloors(Int(amount))
         case .floors:
             return amount
         }
@@ -58,23 +74,71 @@ struct LoggedClimbInput: Equatable, Sendable {
         timeEntry.seconds
     }
 
+    private var wholeDigits: Substring {
+        amountDigits.split(separator: Self.storedDecimalSeparator, omittingEmptySubsequences: false).first ?? ""
+    }
+
+    private var fractionDigits: Substring? {
+        let parts = amountDigits.split(separator: Self.storedDecimalSeparator, omittingEmptySubsequences: false)
+        return parts.count > 1 ? parts[1] : nil
+    }
+
+    var hasDecimalSeparator: Bool {
+        amountDigits.contains(Self.storedDecimalSeparator)
+    }
+
     mutating func appendAmountDigit(_ digit: Int) {
-        guard (0...9).contains(digit), amountDigits.count < Self.maximumAmountDigits else { return }
-        // No leading zeros: a typed 0 on an empty field is nothing, not a number.
+        guard (0...9).contains(digit) else { return }
+        if let fraction = fractionDigits {
+            guard fraction.count < FloorsClimbed.fractionDigits else { return }
+            amountDigits.append(String(digit))
+            return
+        }
+        guard wholeDigits.count < Self.maximumAmountDigits else { return }
+        // No leading zeros: a typed 0 on an empty field is nothing, not a number. Half a floor is
+        // typed with the point first, which writes the zero itself.
         if amountDigits.isEmpty, digit == 0 { return }
         amountDigits.append(String(digit))
+    }
+
+    /// The decimal point, for a unit that takes one. A point on an empty field reads `0.`, and a
+    /// second point is ignored.
+    mutating func appendDecimalSeparator() {
+        guard unit.acceptsDecimal, !hasDecimalSeparator, FloorsClimbed.fractionDigits > 0 else { return }
+        if amountDigits.isEmpty {
+            amountDigits = "0"
+        }
+        amountDigits.append(Self.storedDecimalSeparator)
     }
 
     mutating func deleteLastAmountDigit() {
         guard !amountDigits.isEmpty else { return }
         amountDigits.removeLast()
+        // `0.` came from a point typed on an empty field; deleting the point empties it again.
+        if amountDigits == "0" {
+            amountDigits = ""
+        }
     }
 
     /// Switching unit keeps what the climber typed rather than converting it: the number on screen
     /// is the number they read off the console, and silently turning 3,200 steps into 200 floors
-    /// would change what they meant.
+    /// would change what they meant. Steps are whole, so a decimal typed as floors keeps only its
+    /// whole part when the field becomes steps.
     mutating func select(unit: Unit) {
         self.unit = unit
+        if !unit.acceptsDecimal, hasDecimalSeparator {
+            let whole = String(wholeDigits)
+            amountDigits = whole == "0" ? "" : whole
+        }
+    }
+
+    /// The big number as the climber's locale writes it: `3,200`, `12.5`, `12,5`, or `12.` while
+    /// the digit after the point is still to come. Empty while nothing is typed.
+    func amountDisplay(locale: Locale = .autoupdatingCurrent) -> String {
+        guard !amountDigits.isEmpty else { return "" }
+        let whole = Int(wholeDigits).map { $0.formatted(.number.locale(locale)) } ?? "0"
+        guard let fraction = fractionDigits else { return whole }
+        return whole + (locale.decimalSeparator ?? ".") + fraction
     }
 }
 

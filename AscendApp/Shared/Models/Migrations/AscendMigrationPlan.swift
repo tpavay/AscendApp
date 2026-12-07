@@ -22,13 +22,28 @@ enum AscendMigrationPlan: SchemaMigrationPlan {
             AscendSchemaV4.self,
             AscendSchemaV5.self,
             AscendSchemaV6.self,
-            AscendSchemaV7.self
+            AscendSchemaV7.self,
+            AscendSchemaV8.self
         ]
     }
 
     static var stages: [MigrationStage] {
-        [migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7]
+        [migrateV1toV2, migrateV2toV3, migrateV3toV4, migrateV4toV5, migrateV5toV6, migrateV6toV7, migrateV7toV8]
     }
+
+    /// Makes floors decimal: `Workout.exactFloors` and `LeaderboardStats.exactTotalFloors`.
+    ///
+    /// Lightweight, and no row is interpreted. The whole-number columns are renamed in code with
+    /// `@Attribute(originalName:)`, so every climb keeps the floors it was saved with, and the
+    /// decimal columns start empty - a climb saved before this version reads its whole count, which
+    /// is exactly what it recorded. Converting `floors` from `Int` to `Double` in place was the
+    /// alternative and is the one thing a lightweight stage cannot do without losing the column.
+    /// It also drops two `LeaderboardStats` columns nothing read (`lastSyncedToFirestore`,
+    /// `needsSync`), whose data is meaningless by construction.
+    static let migrateV7toV8 = MigrationStage.lightweight(
+        fromVersion: AscendSchemaV7.self,
+        toVersion: AscendSchemaV8.self
+    )
 
     /// Adds the `HealthWorkoutRecord` model: the ledger behind Apple Health import.
     ///

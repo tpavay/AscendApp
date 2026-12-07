@@ -14,7 +14,7 @@ struct HealthStepRecalculationTests {
 
     private static func climb(
         steps: Int = 4_000,
-        floors: Int? = nil,
+        floors: Double? = nil,
         duration: TimeInterval = 2_700,
         imported: Int? = 4_000
     ) -> Policy.Climb {

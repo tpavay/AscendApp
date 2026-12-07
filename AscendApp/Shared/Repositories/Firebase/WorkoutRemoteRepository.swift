@@ -160,7 +160,7 @@ private extension WorkoutRemoteRepository {
             "startedAt": Timestamp(date: document.startedAt),
             "durationSeconds": document.durationSeconds,
             "steps": document.steps,
-            "floors": document.floors,
+            "floors": FirestoreFloors.value(document.floors),
             "stepsPerFloor": document.stepsPerFloor,
             "notes": document.notes,
             "source": document.source,
@@ -291,7 +291,7 @@ private extension WorkoutRemoteRepository {
             "startedAt": Timestamp(date: snapshot.startedAt),
             "durationSeconds": snapshot.durationSeconds,
             "steps": snapshot.steps,
-            "floors": snapshot.floors,
+            "floors": FirestoreFloors.value(snapshot.floors),
             "stepsPerMinute": snapshot.stepsPerMinute
         ]
     }
@@ -304,7 +304,7 @@ private extension WorkoutRemoteRepository {
             startedAt: try dateValue("startedAt", in: data),
             durationSeconds: try doubleValue("durationSeconds", in: data),
             steps: try intValue("steps", in: data),
-            floors: try intValue("floors", in: data),
+            floors: try floorsValue(in: data),
             stepsPerFloor: try intValue("stepsPerFloor", in: data),
             notes: try stringValue("notes", in: data),
             source: try stringValue("source", in: data),
@@ -413,7 +413,7 @@ private extension WorkoutRemoteRepository {
             startedAt: try dateValue("startedAt", in: data),
             durationSeconds: try doubleValue("durationSeconds", in: data),
             steps: try intValue("steps", in: data),
-            floors: try intValue("floors", in: data),
+            floors: try floorsValue(in: data),
             stepsPerMinute: try doubleValue("stepsPerMinute", in: data)
         )
     }
@@ -440,6 +440,14 @@ private extension WorkoutRemoteRepository {
             return value.intValue
         }
         return nil
+    }
+
+    /// A climb's floors, refused like a missing field when no climb could hold them.
+    func floorsValue(in data: [String: Any]) throws -> Double {
+        guard let value = FirestoreFloors.parse(data["floors"]) else {
+            throw WorkoutRemoteRepositoryDecodingError.missingField("floors")
+        }
+        return value
     }
 
     func doubleValue(_ key: String, in data: [String: Any]) throws -> Double {

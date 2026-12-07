@@ -161,7 +161,7 @@ final class LeaderboardRepository: Sendable {
 
         let schemaVersion = intValue(for: "schemaVersion", in: data) ?? 1
         let totalSteps = intValue(for: "totalSteps", in: data) ?? 0
-        let totalFloors = intValue(for: "totalFloors", in: data) ?? 0
+        let totalFloors = max(doubleValue(for: "totalFloors", in: data) ?? 0, 0)
         let totalWorkouts = intValue(for: "totalWorkouts", in: data) ?? 0
         let totalDuration = doubleValue(for: "totalDuration", in: data) ?? 0
         let stepsPerMinute = doubleValue(for: "stepsPerMinute", in: data) ?? 0

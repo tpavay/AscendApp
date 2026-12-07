@@ -59,7 +59,7 @@ struct LeaderboardMutationImpactTests {
         hour: Int,
         duration: TimeInterval,
         steps: Int,
-        floors: Int
+        floors: Double
     ) -> LeaderboardWorkoutSnapshot {
         LeaderboardWorkoutSnapshot(
             id: id,

@@ -33,6 +33,7 @@ import {
   type StoredRecapActive,
 } from "../src/recapEmails.js";
 import {currentPeriod, previousPeriod} from "../src/leaderboardPeriod.js";
+import {formatFloors} from "../src/floors.js";
 import type {CatalogClimb} from "../src/climbDropNotifications.js";
 
 const closedWeek = previousPeriod("weekly", new Date("2026-09-24T00:00:00Z"));
@@ -458,6 +459,15 @@ test("a delta chip only ever reports a genuine improvement", () => {
 
 test("a decline or a flat period gets no delta chip - never a scolding", () => {
   assert.equal(buildDeltaChip(800, 1000, "vs last week"), undefined);
+  assert.deepEqual(
+    buildDeltaChip(162.5, 150, "vs last week", formatFloors),
+    {direction: "up", label: "vs last week", value: "12.5"}
+  );
+  // A gain too small to read is no gain at all.
+  assert.equal(
+    buildDeltaChip(150.01, 150, "vs last week", formatFloors),
+    undefined
+  );
   assert.equal(buildDeltaChip(1000, 1000, "vs last week"), undefined);
   assert.equal(buildDeltaChip(1000, null, "vs last week"), undefined);
 });

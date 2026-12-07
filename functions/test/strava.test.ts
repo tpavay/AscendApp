@@ -467,6 +467,14 @@ test("title and description come from the climb", () => {
     buildStravaDescription({...WORKOUT, notes: "Legs gone."}),
     "1,576 steps · 86 floors\n158 steps/min\n\nLegs gone.\n\nClimbed in Ascend"
   );
+  assert.equal(
+    buildStravaDescription({...WORKOUT, steps: 200, floors: 12.5}),
+    "200 steps · 12.5 floors\n20 steps/min\n\nClimbed in Ascend"
+  );
+  assert.match(
+    buildStravaDescription({...WORKOUT, steps: 16, floors: 1}),
+    /^16 steps · 1 floor\n/
+  );
   assert.equal(stravaExternalId("w1"), "ascend-w1");
 });
 

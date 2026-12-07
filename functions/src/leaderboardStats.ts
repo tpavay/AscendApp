@@ -391,7 +391,7 @@ export function parseEligibleWorkout(
   const startedAtMillis = timestampMillis(data.startedAt);
   const durationSeconds = finiteNumber(data.durationSeconds);
   const steps = nonNegativeInteger(data.steps);
-  const floors = nonNegativeInteger(data.floors);
+  const floors = plausibleFloors(data.floors, steps);
   if (
     startedAtMillis === null ||
     durationSeconds === null ||
@@ -476,7 +476,7 @@ export function aggregateForPeriod(
   const minutes = totalDuration / 60;
   return {
     totalSteps,
-    totalFloors,
+    totalFloors: roundedFloorsTotal(totalFloors),
     totalWorkouts,
     totalDuration,
     stepsPerMinute: minutes > 0 ? totalSteps / minutes : 0,
@@ -1327,6 +1327,44 @@ function timestampMillis(value: unknown): number | null {
  */
 function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * A workout's floors, when its steps can account for them.
+ *
+ * Floors are decimal: a climber can stop partway up a floor, so 12.5 is as
+ * real as 12. A count from every build before decimal floors is a whole
+ * number and parses unchanged. What is refused is a value no climb can hold -
+ * not a finite number, negative, or more floors than the climb has steps. A
+ * floor is never fewer than one step, whatever rate converted it (early builds
+ * let a climber choose their own), so that bound rejects nothing any build
+ * wrote while still refusing a document that claims a million floors.
+ * @param {unknown} value Raw `floors`.
+ * @param {number | null} steps The workout's parsed steps.
+ * @return {number | null} The floors, or null when they cannot be counted.
+ */
+export function plausibleFloors(
+  value: unknown,
+  steps: number | null
+): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  if (steps === null || value > steps) {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * A summed floors total without the binary noise of adding decimals: 12.5 and
+ * 0.1 sum to 12.6, not 12.600000000000001. Three places is finer than anything
+ * a climber types or is shown, and exact for every whole and sixteenth total.
+ * @param {number} total The raw sum.
+ * @return {number} The total, rounded to three decimal places.
+ */
+export function roundedFloorsTotal(total: number): number {
+  return Math.round(total * 1000) / 1000;
 }
 
 /**

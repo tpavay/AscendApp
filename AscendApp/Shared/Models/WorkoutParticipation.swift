@@ -27,14 +27,14 @@ struct WorkoutParticipationMetricsSnapshot: Codable, Equatable, Sendable {
     let startedAt: Date
     let durationSeconds: Double
     let steps: Int
-    let floors: Int
+    let floors: Double
     let stepsPerMinute: Double
 
     init(
         startedAt: Date,
         durationSeconds: Double,
         steps: Int,
-        floors: Int,
+        floors: Double,
         stepsPerMinute: Double
     ) {
         self.startedAt = startedAt

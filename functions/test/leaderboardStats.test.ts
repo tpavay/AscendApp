@@ -8,6 +8,8 @@ import {
   LeaderboardStatsStore,
   leaderboardStatsTestHooks,
   maxAverageStepsPerMinute,
+  plausibleFloors,
+  roundedFloorsTotal,
   startedBeforeAccount,
 } from "../src/leaderboardStats.js";
 import {
@@ -142,6 +144,78 @@ test("a real session parses into the fields a standing counts", () => {
   });
 });
 
+// Floors are decimal: a climber can stop partway up a floor. A climb typed as
+// 12.5 floors is 200 steps, and both numbers reach the board as typed.
+test("a typed climb of 12.5 floors counts its decimal floors on every board", () => {
+  const typed = parseEligibleWorkout("typed", makeWorkout({
+    source: "manual",
+    steps: 200,
+    floors: 12.5,
+    durationSeconds: 300,
+  }));
+  assert.equal(typed?.floors, 12.5);
+  assert.equal(typed?.steps, 200);
+
+  const live = parseEligibleWorkout("live", makeWorkout({
+    startedAt: new Date("2026-08-01T08:00:00.000Z"),
+  }));
+  assert.ok(typed && live);
+
+  const rows = deriveLeaderboardRows(userId, [typed, live], NOW);
+  assert.equal(rows.length, LEADERBOARD_TIME_FRAMES.length);
+  for (const row of rows) {
+    assert.equal(row.aggregate.totalFloors, 162.5, row.timeFrame);
+    assert.equal(row.aggregate.totalSteps, 3200, row.timeFrame);
+    assert.equal(row.aggregate.typedWorkouts, 1, row.timeFrame);
+  }
+});
+
+test("whole floors from every earlier build count exactly as before", () => {
+  assert.equal(parseEligibleWorkout("w1", makeWorkout({floors: 150}))?.floors, 150);
+  assert.equal(parseEligibleWorkout("w1", makeWorkout({floors: 0}))?.floors, 0);
+});
+
+test("floors no climb can hold keep the workout off the boards", () => {
+  for (const floors of [-1, -0.5, Number.NaN, Infinity, "12.5", null, 3001]) {
+    assert.equal(
+      parseEligibleWorkout("w1", makeWorkout({floors})),
+      null,
+      String(floors)
+    );
+  }
+  // A floor is never fewer than one step, at any rate an earlier build used.
+  assert.equal(plausibleFloors(3000, 3000), 3000);
+  assert.equal(plausibleFloors(3000.5, 3000), null);
+  assert.equal(plausibleFloors(0, 0), 0);
+  assert.equal(plausibleFloors(1, null), null);
+});
+
+test("a decimal floors total carries no binary noise", () => {
+  assert.equal(roundedFloorsTotal(12.5 + 0.1), 12.6);
+  assert.equal(roundedFloorsTotal(0.1 + 0.2), 0.3);
+  assert.equal(roundedFloorsTotal(187.5), 187.5);
+
+  const rows = deriveLeaderboardRows(userId, [
+    {
+      workoutId: "a",
+      source: "manual",
+      startedAtMillis: new Date("2026-08-01T06:00:00.000Z").getTime(),
+      durationSeconds: 600,
+      steps: 197,
+      floors: 12.3,
+    },
+    {
+      workoutId: "b",
+      source: "manual",
+      startedAtMillis: new Date("2026-08-01T08:00:00.000Z").getTime(),
+      durationSeconds: 600,
+      steps: 2,
+      floors: 0.1,
+    },
+  ], NOW);
+  assert.equal(rows[0].aggregate.totalFloors, 12.4);
+});
+
 test("a session claiming a superhuman cadence is not counted", () => {
   // 220 steps a minute is the device's ceiling; the server applies it again
   // because it cannot know the device applied it.
@@ -170,10 +244,12 @@ test("a session longer than a day is not a session", () => {
   assert.ok(parseEligibleWorkout("w1", makeWorkout({
     durationSeconds: 24 * 60 * 60,
     steps: 0,
+    floors: 0,
   })));
   assert.equal(parseEligibleWorkout("w1", makeWorkout({
     durationSeconds: 24 * 60 * 60 + 1,
     steps: 0,
+    floors: 0,
   })), null);
 });
 

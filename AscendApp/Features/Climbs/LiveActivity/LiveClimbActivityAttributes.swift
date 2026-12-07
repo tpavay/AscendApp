@@ -94,12 +94,19 @@ struct LiveClimbActivityAttributes: ActivityAttributes {
         /// wire: a Live Activity an older binary started states its floors as
         /// soon as this one draws it, and the figure can never be a tick behind
         /// the step count beside it.
-        var floors: Int {
+        var floors: Double {
             FloorsClimbed.count(forSteps: max(steps, 0))
         }
 
         var floorsLabel: String {
             FloorsClimbed.phrase(floors)
+        }
+
+        /// The width the floors line may take: its whole count's. The row has no room to give
+        /// a decimal, so the line scales its decimal into that width rather than take it from
+        /// the standing beside it.
+        var floorsWidthTemplate: String {
+            FloorsClimbed.wholePhrase(floors)
         }
 
         var minimalStepsLabel: String {

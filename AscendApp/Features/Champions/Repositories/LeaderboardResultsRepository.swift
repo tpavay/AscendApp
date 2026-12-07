@@ -143,7 +143,7 @@ enum LeaderboardResultParser {
                 climbers: max(int(communityData["climbers"]) ?? 0, 0),
                 climbs: max(int(communityData["climbs"]) ?? 0, 0),
                 steps: max(int(communityData["steps"]) ?? 0, 0),
-                floors: max(int(communityData["floors"]) ?? 0, 0)
+                floors: max(double(communityData["floors"]) ?? 0, 0)
             )
         )
     }
@@ -200,6 +200,16 @@ enum LeaderboardResultParser {
 
     private static func strings(_ value: Any?) -> [String] {
         (value as? [Any] ?? []).compactMap { $0 as? String }.filter { !$0.isEmpty }
+    }
+
+    private static func double(_ value: Any?) -> Double? {
+        switch value {
+        case let value as Double: value.isFinite ? value : nil
+        case let value as Int: Double(value)
+        case let value as Int64: Double(value)
+        case let value as NSNumber: value.doubleValue.isFinite ? value.doubleValue : nil
+        default: nil
+        }
     }
 
     private static func int(_ value: Any?) -> Int? {

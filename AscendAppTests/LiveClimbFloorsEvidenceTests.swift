@@ -210,8 +210,8 @@ struct LiveClimbFloorsEvidenceTests {
             try await screen.settle(RenderedScreen.Settle.turns(60))
 
             let copy = try await screen.copy(reading: 60) { $0.contains("floors") }
-            #expect(copy.contains("19 floors"), "300 steps at sixteen a floor, as the Just Me tab reads it: \(copy)")
-            #expect(viewModel.displayedFloors == 19)
+            #expect(copy.contains("18.8 floors"), "300 steps at sixteen a floor is 18.75, as the Just Me tab reads it: \(copy)")
+            #expect(viewModel.displayedFloors == 18.75)
 
             try screen.photograph(named: "floors-leaderboard-tab-375pt")
         }
@@ -256,12 +256,12 @@ struct LiveClimbFloorsEvidenceTests {
 
             let liveRow = try #require(rowsWithFloors.first)
             #expect(liveRow.text.contains("Tyler Pavay"), "the row is the climber's own: \(liveRow.text)")
-            #expect(liveRow.text.contains("31 FLOORS"), "497 steps at sixteen a floor is 31.06: \(liveRow.text)")
+            #expect(liveRow.text.contains("31.1 FLOORS"), "497 steps at sixteen a floor is 31.06: \(liveRow.text)")
             #expect(liveRow.text.contains("497"), "beside the steps they were counted from: \(liveRow.text)")
             #expect(screen.bounds.insetBy(dx: 8, dy: 0).contains(liveRow.frame))
 
             let legible = try await screen.recognizedText(scale: 3)
-            #expect(legible.contains("31 floors"), "the line is drawn in full, with the BEST marker passing behind it: \(legible)")
+            #expect(legible.contains("31.1 floors"), "the line is drawn in full, with the BEST marker passing behind it: \(legible)")
             #expect(legible.contains("best"), "the marker is still flagged: \(legible)")
 
             try screen.photograph(named: "floors-live-board-row-\(Int(size.width))pt")
@@ -298,7 +298,7 @@ struct LiveClimbFloorsEvidenceTests {
                 let texts = try await screen.texts()
                 let title = try #require(texts.first { $0.text == "STEPS" }, "\(texts.map(\.text))")
                 let steps = try #require(texts.first { $0.text == "497" }, "\(texts.map(\.text))")
-                let floors = try #require(texts.first { $0.text == "31 floors" }, "\(texts.map(\.text))")
+                let floors = try #require(texts.first { $0.text == "31.1 floors" }, "\(texts.map(\.text))")
 
                 #expect(
                     abs(floors.frame.minX - steps.frame.minX) < 0.5 && abs(steps.frame.minX - title.frame.minX) < 0.5,
@@ -310,7 +310,7 @@ struct LiveClimbFloorsEvidenceTests {
                 }
 
                 let legible = try await screen.recognizedText(scale: 4)
-                for value in ["31 floors", "#12 of 127 climbers", "2nd of your 5 climbs", "5:50"] {
+                for value in ["31.1 floors", "#12 of 127 climbers", "2nd of your 5 climbs", "5:50"] {
                     #expect(legible.contains(value), "\(value) is drawn in full on the \(surfaceName) row: \(legible)")
                 }
 

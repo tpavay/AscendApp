@@ -114,8 +114,10 @@ The owner may read it and may set `seenAt` once, to `request.time`; nothing else
 | `active.rank` | int | Standard-competition rank on the period's Steps totals, every climber with steps counted (not capped at 100) |
 | `active.climberCount` | int or null | How many climbers that rank is out of; null for a field of one, so "1st of 1" is never shown |
 | `active.percentileBand` | string or null | `Top 1%`, `Top 5%`, `Top 10%`, `Top 25%` or `Top 50%`; null below the top half and for a field of one |
-| `active.climbs`, `active.steps`, `active.floors` | int | The period's totals |
-| `active.previousClimbs`, `active.previousSteps`, `active.previousFloors` | int or null | The prior period's totals; null when the climber had no row that period |
+| `active.climbs`, `active.steps` | int | The period's totals |
+| `active.floors` | number | The period's floors total; decimal, since a climber can stop partway up a floor |
+| `active.previousClimbs`, `active.previousSteps` | int or null | The prior period's totals; null when the climber had no row that period |
+| `active.previousFloors` | number or null | The prior period's floors total; null when the climber had no row that period |
 | `active.awardRank` | int or null | The exact rank on the period's `global_steps` achievement record (1-100), or null when none was earned |
 | `active.firstAscents` | array of maps | `{climbId, name}` for every First Ascent claimed by a workout that started in this period; `name` is null when the catalogue could not name the climb |
 | `active.landmarksFinished` | array of strings | Every landmark finished in the period, by name, or by climb id when the catalogue could not name it |
