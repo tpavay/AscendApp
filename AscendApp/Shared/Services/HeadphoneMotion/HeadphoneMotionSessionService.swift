@@ -75,6 +75,7 @@ final class HeadphoneMotionSessionService {
     private var rawStepCount = 0
     private var stepCorrectionOffset = 0
     private var stepCorrections: [HeadphoneMotionStepCorrection] = []
+    private var diagnostics = HeadphoneMotionSessionDiagnostics()
 
     private(set) var isDeviceMotionAvailable = false
     private(set) var isConnected = false
@@ -100,6 +101,9 @@ final class HeadphoneMotionSessionService {
 
     private let motionAccess: @Sendable () -> HeadphoneMotionAuthorizationState
 
+    /// How long the stream may stay silent before the session calls it a dropout.
+    static let motionStallInterval: TimeInterval = 4
+
     init(
         motionManager: any HeadphoneMotionManaging = CMHeadphoneMotionManager(),
         motionAccess: @escaping @Sendable () -> HeadphoneMotionAuthorizationState = {
@@ -112,6 +116,11 @@ final class HeadphoneMotionSessionService {
             onConnectionChange: { [weak self] connected in
                 Task { @MainActor in
                     self?.handleConnectionChange(connected)
+                }
+            },
+            onHeadphoneConnectionEvent: { [weak self] connected in
+                Task { @MainActor in
+                    self?.handleHeadphoneConnectionEvent(connected)
                 }
             },
             onUpdate: { [weak self] update in
@@ -127,6 +136,11 @@ final class HeadphoneMotionSessionService {
             onMotionAccessDenied: { [weak self] in
                 Task { @MainActor in
                     self?.handleMotionAccessDenied()
+                }
+            },
+            onStreamError: { [weak self] name in
+                Task { @MainActor in
+                    self?.diagnostics.recordStreamError(name)
                 }
             },
             motionAccess: motionAccess
@@ -194,6 +208,11 @@ final class HeadphoneMotionSessionService {
         pauseStartedAt = nil
         lastMotionUpdateAt = nil
         lastMotionRecoveryAttemptAt = nil
+        diagnostics = HeadphoneMotionSessionDiagnostics(
+            motionAccessAtStart: motionAccess(),
+            deviceHardware: DeviceHardwareIdentifier.current,
+            osVersion: DeviceHardwareIdentifier.osVersion
+        )
         if let trackingIntegrity = resumeState?.trackingIntegrity {
             restoreTrackingIntegrity(trackingIntegrity)
         } else {
@@ -213,7 +232,6 @@ final class HeadphoneMotionSessionService {
         let pausedAt = Date()
         duration = activeDuration(at: pausedAt)
         pauseStartedAt = pausedAt
-        lastMotionUpdateAt = nil
         markTrackingAvailable(at: pausedAt)
         status = .paused
         durationTimer?.invalidate()
@@ -252,6 +270,12 @@ final class HeadphoneMotionSessionService {
         let stoppedAt = Date()
         refreshTrackingIntegrity(at: stoppedAt)
         let finalTrackingIntegrity = trackingIntegrity
+        var finalDiagnostics = diagnostics
+        finalDiagnostics.motionAccessAtStop = motionAccess()
+        let lastSamplingAt = pauseStartedAt ?? stoppedAt
+        finalDiagnostics.wasReceivingMotionAtStop = isConnected && lastMotionUpdateAt.map {
+            lastSamplingAt.timeIntervalSince($0) < Self.motionStallInterval
+        } ?? false
 
         status = .stopping
         durationTimer?.invalidate()
@@ -283,7 +307,8 @@ final class HeadphoneMotionSessionService {
                 stopReason: sessionResult.stopReason,
                 trackingIntegrity: finalTrackingIntegrity,
                 stepCorrections: stepCorrections,
-                rawCapture: sessionResult.rawCapture?.resumed(from: rawCaptureResumeBase)
+                rawCapture: sessionResult.rawCapture?.resumed(from: rawCaptureResumeBase),
+                diagnostics: finalDiagnostics
             )
             stepCount = result.steps
             sampleCount = result.sampleCount
@@ -347,6 +372,16 @@ final class HeadphoneMotionSessionService {
         return correction
     }
 
+    /// CoreMotion's own connect and disconnect callbacks, counted for the climb's diagnostics.
+    func handleHeadphoneConnectionEvent(_ connected: Bool) {
+        if connected {
+            diagnostics.headphoneConnectEvents += 1
+        } else {
+            diagnostics.headphoneDisconnectEvents += 1
+        }
+        handleConnectionChange(connected)
+    }
+
     private func handleConnectionChange(_ connected: Bool) {
         isConnected = connected
         if connected, status == .waitingForMotion {
@@ -372,6 +407,10 @@ final class HeadphoneMotionSessionService {
         markTrackingAvailable(at: now)
 
         lastMotionUpdateAt = now
+        if diagnostics.firstMotionAfterSeconds == nil, let recordingStartedAt {
+            diagnostics.firstMotionAfterSeconds =
+                (max(now.timeIntervalSince(recordingStartedAt), 0) * 100).rounded() / 100
+        }
         rawStepCount = update.stepCount
         let correctedSteps = correctedStepCount(rawSteps: update.stepCount)
         stepCount = correctedSteps
@@ -455,12 +494,13 @@ final class HeadphoneMotionSessionService {
             guard !motionAccess().blocksStepCounting else { return }
             isMotionAccessDenied = false
             lastMotionRecoveryAttemptAt = now
+            diagnostics.streamRestarts += 1
             runner?.restartDeviceMotionUpdatesIfNeeded()
             return
         }
 
         let lastUpdateAt = lastMotionUpdateAt ?? recordingStartedAt
-        guard now.timeIntervalSince(lastUpdateAt) >= 4 else { return }
+        guard now.timeIntervalSince(lastUpdateAt) >= Self.motionStallInterval else { return }
 
         if status == .waitingForMotion {
             markTrackingUnavailable(at: now)
@@ -476,6 +516,7 @@ final class HeadphoneMotionSessionService {
         }
 
         lastMotionRecoveryAttemptAt = now
+        diagnostics.streamRestarts += 1
         runner?.restartDeviceMotionUpdatesIfNeeded()
     }
 
@@ -580,6 +621,7 @@ private final class HeadphoneMotionSessionRunner: @unchecked Sendable {
     private let onUpdate: (HeadphoneMotionSessionUpdate) -> Void
     private let onError: (String) -> Void
     private let onMotionAccessDenied: () -> Void
+    private let onStreamError: (String) -> Void
     private let motionAccess: @Sendable () -> HeadphoneMotionAuthorizationState
     private var isRecording = false
     private var isPausedByUser = false
@@ -593,9 +635,11 @@ private final class HeadphoneMotionSessionRunner: @unchecked Sendable {
     init(
         motionManager: any HeadphoneMotionManaging,
         onConnectionChange: @escaping (Bool) -> Void,
+        onHeadphoneConnectionEvent: @escaping (Bool) -> Void,
         onUpdate: @escaping (HeadphoneMotionSessionUpdate) -> Void,
         onError: @escaping (String) -> Void,
         onMotionAccessDenied: @escaping () -> Void,
+        onStreamError: @escaping (String) -> Void,
         motionAccess: @escaping @Sendable () -> HeadphoneMotionAuthorizationState
     ) {
         self.motionManager = motionManager
@@ -607,11 +651,10 @@ private final class HeadphoneMotionSessionRunner: @unchecked Sendable {
         self.onUpdate = onUpdate
         self.onError = onError
         self.onMotionAccessDenied = onMotionAccessDenied
+        self.onStreamError = onStreamError
         self.motionAccess = motionAccess
 
-        let delegate = HeadphoneMotionConnectionDelegate { [weak self] connected in
-            self?.onConnectionChange(connected)
-        }
+        let delegate = HeadphoneMotionConnectionDelegate(onConnectionChange: onHeadphoneConnectionEvent)
         self.motionDelegate = delegate
         self.motionManager.delegate = delegate
     }
@@ -713,6 +756,7 @@ private final class HeadphoneMotionSessionRunner: @unchecked Sendable {
     }
 
     private func handleDeviceMotionError(_ error: Error) {
+        onStreamError(HeadphoneMotionStreamError.name(for: error))
         switch HeadphoneMotionErrorDisposition(error: error, motionAccess: motionAccess()) {
         case .fatal:
             onError(error.localizedDescription)

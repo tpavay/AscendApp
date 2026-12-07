@@ -15,7 +15,10 @@ struct ActiveRoutineView: View {
     @State private var viewModel: ActiveRoutineViewModel
     @State private var stepSyncValue = ""
     @State private var motionAccessGate = HeadphoneMotionAccessGate()
+    @State private var presenceProbe = HeadphoneMotionPresenceProbe()
     @State private var showingMotionAccessRequirement = false
+    @State private var showingHeadphoneRequirement = false
+    @State private var showingCompatibleHeadphones = false
     @State private var sessionStartRunID = 0
     @State private var screenPresenceToken = UUID()
 
@@ -31,9 +34,16 @@ struct ActiveRoutineView: View {
 
     /// Shows a session that is already running - resumed by `HeadphoneSessionRecoveryCoordinator`
     /// with no screen, or one whose screen was lost - without restarting it.
-    init(viewModel: ActiveRoutineViewModel, routine: Routine) {
+    init(
+        viewModel: ActiveRoutineViewModel,
+        routine: Routine,
+        motionAccessGate: HeadphoneMotionAccessGate = HeadphoneMotionAccessGate(),
+        presenceProbe: HeadphoneMotionPresenceProbe = HeadphoneMotionPresenceProbe()
+    ) {
         self.routine = routine
         _viewModel = State(initialValue: viewModel)
+        _motionAccessGate = State(initialValue: motionAccessGate)
+        _presenceProbe = State(initialValue: presenceProbe)
     }
 
     var body: some View {
@@ -51,6 +61,8 @@ struct ActiveRoutineView: View {
                     routineCompletionSummary(workout: savedWorkout)
                 } else if showingMotionAccessRequirement {
                     motionAccessBlockedView
+                } else if showingHeadphoneRequirement {
+                    headphonesRequiredView
                 } else {
                     switch viewModel.phase {
                     case .countdown:
@@ -70,6 +82,10 @@ struct ActiveRoutineView: View {
         }
         .task(id: sessionStartRunID) {
             await startSessionAfterMotionAccess()
+        }
+        .sheet(isPresented: $showingCompatibleHeadphones) {
+            CompatibleHeadphonesHelpSheet()
+                .appSheetStyle(.fitted())
         }
         .keepsScreenAwake(shouldKeepScreenAwake, reason: "Routine session")
         .onAppear {
@@ -444,19 +460,52 @@ struct ActiveRoutineView: View {
         let motionAccess = await motionAccessGate.resolve()
         guard !Task.isCancelled else { return }
 
-        switch HeadphoneSessionStartRequirement(motionAccess: motionAccess, headphones: nil) {
+        // Only a sample proves headphones are connected (`HeadphoneMotionPresenceProbe`). Asked
+        // only once Motion & Fitness allows counting, because a refused stream is silent too.
+        var headphones: HeadphoneMotionPresence?
+        if !motionAccess.blocksStepCounting {
+            let probe = await presenceProbe.probe()
+            guard !Task.isCancelled else { return }
+            viewModel.recordPresenceProbe(probe)
+            headphones = probe.presence
+        }
+
+        switch HeadphoneSessionStartRequirement(motionAccess: motionAccess, headphones: headphones) {
         case .motionAccessBlocked:
+            showingHeadphoneRequirement = false
             showingMotionAccessRequirement = true
-        case .headphonesRequired, .ready:
+        case .headphonesRequired:
             showingMotionAccessRequirement = false
+            showingHeadphoneRequirement = true
+        case .ready:
+            showingMotionAccessRequirement = false
+            showingHeadphoneRequirement = false
             viewModel.startSession(modelContext: modelContext)
         }
+    }
+
+    /// Runs the whole start again, probe included: only a fresh sample proves the pair is back.
+    private func retryHeadphoneRequirement() {
+        showingHeadphoneRequirement = false
+        sessionStartRunID += 1
+    }
+
+    private func presentCompatibleHeadphones() {
+        TelemetryManager.shared.track(
+            LiveClimbAnalyticsEvent.headphoneHelpOpened(
+                climb: nil,
+                entryPoint: .unknown,
+                surface: .sessionGate
+            )
+        )
+        showingCompatibleHeadphones = true
     }
 
     /// Picks the session back up when the climber returns from Settings with access turned on.
     private func retryAfterMotionAccessChangeIfNeeded() {
         guard showingMotionAccessRequirement,
               !HeadphoneMotionAuthorizationState.current().blocksStepCounting else { return }
+        showingMotionAccessRequirement = false
         sessionStartRunID += 1
     }
 
@@ -466,18 +515,46 @@ struct ActiveRoutineView: View {
     }
 
     private var motionAccessBlockedView: some View {
+        sessionStartBlockedView(
+            iconName: "figure.stair.stepper",
+            title: "Motion & Fitness is off",
+            message: "Ascend counts your steps from your headphones' motion sensors. Turn on Motion & Fitness for Ascend in Settings to start this routine.",
+            primaryTitle: "Open Settings",
+            primaryAction: openAppSettings
+        )
+    }
+
+    private var headphonesRequiredView: some View {
+        sessionStartBlockedView(
+            iconName: "airpodspro",
+            title: "Headphones required",
+            message: "Ascend counts your steps from motion sensors in your AirPods or Beats. An Apple Watch or phone won't track a routine. Connect a compatible pair to start this routine.",
+            primaryTitle: "Try Again",
+            primaryAction: retryHeadphoneRequirement,
+            helpAction: presentCompatibleHeadphones
+        )
+    }
+
+    private func sessionStartBlockedView(
+        iconName: String,
+        title: String,
+        message: String,
+        primaryTitle: String,
+        primaryAction: @escaping () -> Void,
+        helpAction: (() -> Void)? = nil
+    ) -> some View {
         VStack(spacing: 18) {
-            Image(systemName: "figure.stair.stepper")
+            Image(systemName: iconName)
                 .font(.system(size: 42, weight: .semibold))
                 .foregroundStyle(Color.ascendAccent)
 
             VStack(spacing: 8) {
-                Text("Motion & Fitness is off")
+                Text(title)
                     .font(.montserratBold(size: 26))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
 
-                Text("Ascend counts your steps from your headphones' motion sensors. Turn on Motion & Fitness for Ascend in Settings to start this routine.")
+                Text(message)
                     .font(.montserratMedium(size: 15))
                     .foregroundStyle(.white.opacity(0.68))
                     .multilineTextAlignment(.center)
@@ -485,8 +562,8 @@ struct ActiveRoutineView: View {
             }
 
             VStack(spacing: 10) {
-                Button(action: openAppSettings) {
-                    Text("Open Settings")
+                Button(action: primaryAction) {
+                    Text(primaryTitle)
                         .font(.montserratBold(size: 15))
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity)
@@ -508,6 +585,17 @@ struct ActiveRoutineView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
+
+                if let helpAction {
+                    Button(action: helpAction) {
+                        Text("See compatible headphones")
+                            .font(.montserratSemiBold(size: 14))
+                            .foregroundStyle(Color.ascendAccent)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             .padding(.top, 4)
         }

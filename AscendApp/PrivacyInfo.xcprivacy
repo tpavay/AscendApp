@@ -413,7 +413,18 @@
           never sent to analytics - only a bucketed family (AirPods Pro / AirPods
           Max / AirPods / Beats / other / unknown) and a connected/not boolean
           reach Firebase Analytics and Mixpanel, under the Fitness declaration
-          above.
+          above. A routine's record keeps the family, port type and
+          connected/not boolean only, never the raw name.
+
+          Also covers the headphone motion diagnostics stored with the same
+          private climb record (HeadphoneMotionSessionDiagnostics in
+          Workout.sourceMetadata) so a climb that counted nothing can be
+          explained: the Motion & Fitness authorization state at start and stop,
+          whether motion arrived before the countdown and how soon, CoreMotion's
+          headphone connect and disconnect counts, stream error names and restart
+          counts, the device's hardware model identifier and OS version, and the
+          motion sample count on the session's attempt heartbeat. Counts, states
+          and model identifiers only; nothing typed by or naming the climber.
         -->
         <dict>
             <key>NSPrivacyCollectedDataType</key>

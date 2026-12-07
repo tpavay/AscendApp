@@ -262,7 +262,9 @@ final class LiveClimbSessionViewModel {
     /// the climbs this pair exists to explain: one where headphones disconnected or switched
     /// mid-climb, whose save-time read reports whatever was connected at the end.
     private var headphoneRouteAtStart: HeadphoneAudioRouteSnapshot?
-    private var isMotionCapableHeadphoneConnectedAtStart: Bool?
+    /// What the pre-countdown probe saw, kept for the climb's diagnostics. Nil for a session that
+    /// resumed after the app was killed, which reopens without a countdown.
+    private(set) var presenceProbe: HeadphoneMotionPresenceProbeResult?
 
     init(
         climb: Climb,
@@ -679,6 +681,10 @@ final class LiveClimbSessionViewModel {
     /// Fitness Data" notice; started here it lands while the climber is still watching the
     /// countdown instead of after they have turned to the machine. A phone locked during the
     /// countdown also keeps running, so recording still starts on time.
+    func recordPresenceProbe(_ result: HeadphoneMotionPresenceProbeResult) {
+        presenceProbe = result
+    }
+
     func prepareBackgroundSessionForCountdown() {
         guard phase == .idle, !backgroundSessionService.isRunning else { return }
         backgroundSessionService.start(at: now())
@@ -757,8 +763,6 @@ final class LiveClimbSessionViewModel {
             didPrepareBackgroundSession = false
             phase = .recording
             headphoneRouteAtStart = HeadphoneAudioRouteInspector.currentSnapshot()
-            HeadphoneMotionReadinessService.shared.refresh()
-            isMotionCapableHeadphoneConnectedAtStart = HeadphoneMotionReadinessService.shared.readiness.canStartLiveClimb
             AppDiagnosticsRecorder.shared.record(
                 "headphone_session_recording_started",
                 details: draft.diagnosticDetails
@@ -1532,8 +1536,10 @@ final class LiveClimbSessionViewModel {
 
         let floors = Workout.stepsToFloors(result.steps)
         let headphoneRouteAtSave = HeadphoneAudioRouteInspector.currentSnapshot()
-        HeadphoneMotionReadinessService.shared.refresh()
-        let isMotionCapableHeadphoneConnectedAtSave = HeadphoneMotionReadinessService.shared.readiness.canStartLiveClimb
+        var motionDiagnostics = result.diagnostics
+        motionDiagnostics?.presenceProbe = presenceProbe
+        let isMotionCapableHeadphoneConnectedAtStart = motionDiagnostics?.wasReceivingMotionAtStart
+        let isMotionCapableHeadphoneConnectedAtSave = motionDiagnostics?.wasReceivingMotionAtStop
         let didHeadphoneMotionDataFlow = result.sampleCount > 0
         let metadata = HeadphoneMotionWorkoutMetadata(
             sampleCount: result.sampleCount,
@@ -1555,7 +1561,8 @@ final class LiveClimbSessionViewModel {
             headphoneRouteAtSave: headphoneRouteAtSave,
             isMotionCapableHeadphoneConnectedAtStart: isMotionCapableHeadphoneConnectedAtStart,
             isMotionCapableHeadphoneConnectedAtSave: isMotionCapableHeadphoneConnectedAtSave,
-            didHeadphoneMotionDataFlow: didHeadphoneMotionDataFlow
+            didHeadphoneMotionDataFlow: didHeadphoneMotionDataFlow,
+            motionDiagnostics: motionDiagnostics
         )
 
         let heartRateSummary = heartRateWorkoutSummary
@@ -1601,7 +1608,7 @@ final class LiveClimbSessionViewModel {
                 isMotionCapableHeadphoneConnectedAtStart: isMotionCapableHeadphoneConnectedAtStart ?? false,
                 headphoneFamilyAtSave: headphoneRouteAtSave.family,
                 isHeadphoneClassOutputConnectedAtSave: headphoneRouteAtSave.isHeadphoneClassOutputConnected,
-                isMotionCapableHeadphoneConnectedAtSave: isMotionCapableHeadphoneConnectedAtSave,
+                isMotionCapableHeadphoneConnectedAtSave: isMotionCapableHeadphoneConnectedAtSave ?? false,
                 didHeadphoneChangeDuringClimb: metadata.didHeadphoneChangeDuringClimb ?? false,
                 didHeadphoneMotionDataFlow: didHeadphoneMotionDataFlow,
                 steps: result.steps,

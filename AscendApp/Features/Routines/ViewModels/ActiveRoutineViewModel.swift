@@ -69,11 +69,19 @@ final class ActiveRoutineViewModel {
     private var skipsCountdown = false
     /// Set by `startSession`, so a screen that adopts a running session does not start it again.
     private(set) var hasBegunSession = false
+    /// What the pre-countdown probe saw, kept for the session's diagnostics. Nil for a session
+    /// resumed after the app was killed, which reopens without a countdown.
+    private(set) var presenceProbe: HeadphoneMotionPresenceProbeResult?
+    /// The connected audio output when recording began, for the same reason Live Climb keeps one.
+    private var headphoneRouteAtStart: HeadphoneAudioRouteSnapshot?
     /// The id the draft, the heartbeat and the screen-presence registry all share. Minted here so it
     /// exists before the countdown writes the draft, and reused by a recovered draft.
     let sessionID: String
     /// Injectable so a test can place a session on the day it is reproducing.
     private let now: () -> Date
+    /// The connected audio output, read without its raw port name: the name commonly carries the
+    /// climber's own, and a routine's diagnostics need only the family and output class.
+    private let audioRoute: () -> HeadphoneAudioRouteSnapshot
     private var promptedStepSyncInterruptionCounts: Set<Int> = []
     private var skippedStepSyncInterruptionCounts: Set<Int> = []
     private let stepSyncPromptMinimumGapDuration: TimeInterval = 20
@@ -88,10 +96,12 @@ final class ActiveRoutineViewModel {
         recoveredDraft: ActiveHeadphoneWorkoutDraft? = nil,
         resumeNotice: HeadphoneSessionResumeNotice? = nil,
         checkpointer: HeadphoneSessionCheckpointer? = nil,
+        audioRoute: @escaping () -> HeadphoneAudioRouteSnapshot = { HeadphoneAudioRouteInspector.currentSnapshot() },
         now: @escaping () -> Date = Date.init
     ) {
         self.routine = routine
         self.now = now
+        self.audioRoute = { audioRoute().withoutRawPortName }
         intervals = routine.intervals
         totalDuration = routine.totalDuration
         replayContext = RoutineReplayLeaderboardContextBuilder.context(for: routine)
@@ -293,6 +303,10 @@ final class ActiveRoutineViewModel {
     /// Begins the session. A fresh routine counts down from three; a session resumed after the
     /// process died (`skipsCountdown`) is already mid-routine and goes straight back to counting,
     /// with no view required - the background relaunch calls this with nothing on screen.
+    func recordPresenceProbe(_ result: HeadphoneMotionPresenceProbeResult) {
+        presenceProbe = result
+    }
+
     func startSession(modelContext: ModelContext, skipsCountdown: Bool = false) {
         AppDiagnosticsRecorder.shared.record(
             "routine_headphone_session_start_requested",
@@ -568,6 +582,8 @@ final class ActiveRoutineViewModel {
         errorMessage = nil
 
         let splitCurve = stepTimelineRecorder.curve
+        var motionDiagnostics = result.diagnostics
+        motionDiagnostics?.presenceProbe = presenceProbe
         let metadata = HeadphoneMotionWorkoutMetadata(
             sampleCount: result.sampleCount,
             trackingMode: .routine,
@@ -582,7 +598,13 @@ final class ActiveRoutineViewModel {
             stopReason: result.stopReason,
             splitCurve: splitCurve,
             trackingIntegrity: result.trackingIntegrity,
-            stepCorrections: result.stepCorrections
+            stepCorrections: result.stepCorrections,
+            headphoneRouteAtStart: headphoneRouteAtStart,
+            headphoneRouteAtSave: audioRoute(),
+            isMotionCapableHeadphoneConnectedAtStart: motionDiagnostics?.wasReceivingMotionAtStart,
+            isMotionCapableHeadphoneConnectedAtSave: motionDiagnostics?.wasReceivingMotionAtStop,
+            didHeadphoneMotionDataFlow: result.sampleCount > 0,
+            motionDiagnostics: motionDiagnostics
         )
         let heartRateSummary = heartRateWorkoutSummary
         let workout = Workout(
@@ -830,6 +852,7 @@ final class ActiveRoutineViewModel {
                 makeDraft(startedAt: startedAt)
             }
             try motionSession.startRecording(targetStepCount: nil, resumeState: draft.resumeState)
+            headphoneRouteAtStart = audioRoute()
             if !backgroundSessionService.isRunning {
                 backgroundSessionService.start(at: draft.startedAt)
             }

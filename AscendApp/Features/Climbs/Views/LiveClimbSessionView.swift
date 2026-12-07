@@ -19,8 +19,8 @@ struct LiveClimbSessionView: View {
     @State private var showingMotionAccessRequirement = false
     @State private var didTrackMotionAccessRequirement = false
     @State private var motionAccessGate = HeadphoneMotionAccessGate()
+    @State private var presenceProbe = HeadphoneMotionPresenceProbe()
     @State private var showingCompatibleHeadphones = false
-    @State private var headphoneMotionService = HeadphoneMotionReadinessService.shared
     @State private var didTrackHeadphoneRequirement = false
     @State private var stepSyncValue = ""
     @State private var selectedTab: LiveClimbSessionTab = .justMe
@@ -76,9 +76,13 @@ struct LiveClimbSessionView: View {
         viewModel: LiveClimbSessionViewModel,
         mountainBoard: MountainRaceBoard = FirestoreLiveReplayLeaderboardRepository.shared,
         mountainFilterStore: MountainRaceFilterRepository = FirestoreMountainRaceFilterRepository.shared,
-        athleteLooks: AthleteLookRepository = FirestoreAthleteLookRepository.shared
+        athleteLooks: AthleteLookRepository = FirestoreAthleteLookRepository.shared,
+        motionAccessGate: HeadphoneMotionAccessGate = HeadphoneMotionAccessGate(),
+        presenceProbe: HeadphoneMotionPresenceProbe = HeadphoneMotionPresenceProbe()
     ) {
         _viewModel = State(initialValue: viewModel)
+        _motionAccessGate = State(initialValue: motionAccessGate)
+        _presenceProbe = State(initialValue: presenceProbe)
         // A session reopened mid-climb is already recording, so its first frame is the climb
         // rather than the pre-start chrome animating away.
         _hasStartedRecording = State(initialValue: viewModel.phase != .idle)
@@ -967,10 +971,19 @@ struct LiveClimbSessionView: View {
         let motionAccess = await motionAccessGate.resolve()
         guard !Task.isCancelled else { return }
 
-        headphoneMotionService.refresh()
+        // Only a sample proves headphones are connected (`HeadphoneMotionPresenceProbe`). Asked
+        // only once Motion & Fitness allows counting, because a refused stream is silent too.
+        var headphones: HeadphoneMotionPresence?
+        if !motionAccess.blocksStepCounting {
+            let probe = await presenceProbe.probe()
+            guard !Task.isCancelled else { return }
+            viewModel.recordPresenceProbe(probe)
+            headphones = probe.presence
+        }
+
         switch HeadphoneSessionStartRequirement(
             motionAccess: motionAccess,
-            headphones: headphoneMotionService.readiness
+            headphones: headphones
         ) {
         case .motionAccessBlocked:
             showMotionAccessRequirement()
@@ -987,12 +1000,6 @@ struct LiveClimbSessionView: View {
         viewModel.prepareBackgroundSessionForCountdown()
 
         for value in stride(from: 3, through: 1, by: -1) {
-            headphoneMotionService.refresh()
-            guard headphoneMotionService.readiness.canStartLiveClimb else {
-                showHeadphoneRequirement()
-                return
-            }
-
             countdownValue = value
             HapticsManager.shared.trigger(value == 1 ? .heavyImpact : .mediumImpact)
 
@@ -1001,18 +1008,6 @@ struct LiveClimbSessionView: View {
             } catch {
                 return
             }
-
-            headphoneMotionService.refresh()
-            guard headphoneMotionService.readiness.canStartLiveClimb else {
-                showHeadphoneRequirement()
-                return
-            }
-        }
-
-        headphoneMotionService.refresh()
-        guard headphoneMotionService.readiness.canStartLiveClimb else {
-            showHeadphoneRequirement()
-            return
         }
 
         hasStartedRecording = true
@@ -1068,13 +1063,8 @@ struct LiveClimbSessionView: View {
         openURL(url)
     }
 
+    /// Runs the whole start again, probe included: only a fresh sample proves the pair is back.
     private func retryHeadphoneCountdown() {
-        headphoneMotionService.refresh()
-        guard headphoneMotionService.readiness.canStartLiveClimb else {
-            showingHeadphoneRequirement = true
-            return
-        }
-
         showingHeadphoneRequirement = false
         didTrackHeadphoneRequirement = false
         countdownValue = 3

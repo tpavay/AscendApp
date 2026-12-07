@@ -29,6 +29,10 @@ struct AttemptHeartbeat: Equatable, Sendable {
     let climbId: String?
     let state: State
     let outcome: Outcome?
+    /// Headphone motion samples received so far. A session that counted nothing is usually
+    /// discarded, so no workout ever describes it; this is what tells "no motion ever arrived"
+    /// (headphones missing or not motion-capable) from "motion arrived, no steps were detected".
+    var motionSampleCount: Int? = nil
 }
 
 /// How often a heartbeat is written. Sixty seconds keeps a 20-minute climb at twenty tiny writes
