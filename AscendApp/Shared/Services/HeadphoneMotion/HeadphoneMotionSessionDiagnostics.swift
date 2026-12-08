@@ -14,6 +14,10 @@ struct HeadphoneMotionSessionDiagnostics: Codable, Equatable, Sendable {
     /// What the pre-countdown probe saw. Nil for a session that never ran one: a session resumed
     /// after the app was killed reopens without a countdown.
     var presenceProbe: HeadphoneMotionPresenceProbeResult?
+    /// The server's ``HeadphonePresenceGateMode`` when the countdown began, which is what tells a
+    /// probe switched `off` apart from a resumed session that never ran one, and a `warn` start
+    /// that went ahead without motion apart from a `block` one that could not have.
+    var presenceGateMode: HeadphonePresenceGateMode?
     /// Seconds from recording start to the first motion update; nil when none ever arrived.
     var firstMotionAfterSeconds: Double?
     /// CoreMotion's own connect and disconnect callbacks for motion-capable headphones.

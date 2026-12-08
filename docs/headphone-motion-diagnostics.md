@@ -19,8 +19,22 @@ The gate never fired for anyone, and a climber with nothing connected was let in
 `HeadphoneMotionPresenceProbe` starts a throwaway motion stream before the countdown and waits up to three seconds for one sample.
 CoreMotion has no query for "connected now", and a sample is the only proof.
 It runs after `HeadphoneMotionAccessGate` has settled Motion & Fitness, because iOS holds every sample back until that alert is answered.
-No sample means `HeadphoneSessionStartRequirement.headphonesRequired`: Live Climb shows its existing "Headphones required" screen, and routines now show the same one.
-Both screens have Try Again, which runs the probe again.
+What no sample does is set from the server, because a probe can read "no motion" for a climber whose pair works - a pair connected to another device, a model that answers late, a stream iOS is still holding back.
+The Remote Config setting `headphone_presence_gate_mode` (`HeadphonePresenceGateMode`, read fresh at every start) takes three values:
+
+| Value | No sample means |
+|---|---|
+| `block` | `HeadphoneSessionStartRequirement.headphonesRequired`: Live Climb and routines stop at "Headphones required" until Try Again sees a sample. |
+| `warn` | `HeadphoneSessionStartRequirement.headphonesNotDetected`: both screens say "No headphone motion" and offer Start Anyway beside Try Again. |
+| `off` | No probe and no wait: the countdown starts once Motion & Fitness allows counting, as it did before the probe existed. |
+
+It ships at `warn`, and a device that has never fetched, a missing parameter and any value the app does not recognise all read as `warn`, so the check never locks a climber out unless an operator publishes `block`.
+Motion & Fitness is separate and still stops every mode, because a refused stream counts nothing.
+Try Again runs the probe again; Start Anyway goes to the countdown on the verdict already recorded.
+Every check is also logged as `headphone_presence_checked` (mode, presence, stream error) in the app's diagnostic log, which reaches Crashlytics and Sentry only beside a later crash or error report.
+The warning itself is counted in analytics (Firebase Analytics and Mixpanel) as `live_climb_start_warned` (`HeadphoneStartWarningAnalyticsEvent`), the counterpart of the `block` mode's `live_climb_start_blocked`.
+It fires once when the screen appears (`action` `shown`) and once for the climber's answer (`start_anyway`, `try_again` or `close`), with `mode` (`live_climb`, `just_climb` or `routine`), `gate_mode`, the probe's `presence` and its `stream_error` (`none` when CoreMotion reported none).
+A climber who saw the warning and left saves no climb, so this event is where that start is found; it carries no climber identity beyond what every analytics event already has.
 `HeadphoneMotionReadinessService` still answers whether the device supports headphone motion at all, and nothing reads it as a connection.
 A session resumed after the app was killed reopens without a countdown, so it is never probed.
 
@@ -37,6 +51,7 @@ A session resumed after the app was killed reopens without a countdown, so it is
 | `isMotionCapableHeadphoneConnectedAtSave` | Motion was still arriving in the four seconds before stop, or before the pause when the session ended paused. The same caveat applies to older climbs. |
 | `motionDiagnostics.motionAccessAtStart`, `motionAccessAtStop` | The Motion & Fitness answer: `authorized`, `denied`, `restricted` or `not_determined`. |
 | `motionDiagnostics.presenceProbe` | `presence`, `firstMotionAfterSeconds` and the probe's `streamError`. |
+| `motionDiagnostics.presenceGateMode` | The server's mode when the countdown began. `warn` with a `no_motion` probe is a climber who chose Start Anyway; `off` explains a missing `presenceProbe`, which is otherwise a session resumed after the app was killed. Absent on climbs saved before it existed. |
 | `motionDiagnostics.firstMotionAfterSeconds` | Seconds from recording start to the first motion update. |
 | `motionDiagnostics.headphoneConnectEvents`, `headphoneDisconnectEvents` | CoreMotion's own connect and disconnect callbacks. |
 | `motionDiagnostics.streamErrors`, `streamRestarts` | Stream errors by name (`not_available`, `not_authorized`, `not_entitled`, `cm_<code>`), and how often the session restarted the stream. |

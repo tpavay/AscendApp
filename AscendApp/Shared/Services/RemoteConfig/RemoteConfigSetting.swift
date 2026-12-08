@@ -23,17 +23,26 @@ enum RemoteConfigSetting: String, CaseIterable, Sendable {
     /// would re-open on the way back down for no stated reason.
     case workoutSyncRecoveryEpoch = "workout_sync_recovery_epoch"
 
-    /// What the app falls back to when Remote Config has never answered for this key.
+    /// What a headphone session's start does when no headphone motion arrives: `block`, `warn`
+    /// or `off` (``HeadphonePresenceGateMode``). Ships at `warn`, so the check never locks a
+    /// climber out unless an operator moves it to `block`.
+    case headphonePresenceGateMode = "headphone_presence_gate_mode"
+
+    /// What the app falls back to when Remote Config has never answered for this key, written the
+    /// way Remote Config carries it - the same healthy baseline `remoteconfig.template.json`
+    /// declares for the parameter.
     ///
-    /// Zero, and it matters that it is: a device that has not fetched must look identical to one
-    /// that fetched the baseline, or the first successful fetch would read as a bump and re-open
-    /// the fleet for no reason. `FirebaseRemoteConfigSettingReader` returns this whenever the
-    /// resolved value's source is not `.remote`, so an unfetched key can never be mistaken for an
-    /// operator's answer.
-    var shippedDefault: Int {
+    /// The epoch's is zero, and it matters that it is: a device that has not fetched must look
+    /// identical to one that fetched the baseline, or the first successful fetch would read as a
+    /// bump and re-open the fleet for no reason. `FirebaseRemoteConfigSettingReader` returns this
+    /// whenever the resolved value's source is not `.remote`, so an unfetched key can never be
+    /// mistaken for an operator's answer.
+    var shippedDefault: String {
         switch self {
         case .workoutSyncRecoveryEpoch:
-            return 0
+            return "0"
+        case .headphonePresenceGateMode:
+            return HeadphonePresenceGateMode.shippedDefault.rawValue
         }
     }
 }
