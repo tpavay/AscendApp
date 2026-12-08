@@ -48,7 +48,7 @@ struct FirstSessionMotionAccessTests {
         #expect(manager.startDeviceMotionCallCount == 1)
         #expect(!manager.isDeviceMotionActive, "the alert-raising stream stops once answered")
         #expect(
-            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion) == .ready
+            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion, gate: .block) == .ready
         )
     }
 
@@ -67,7 +67,7 @@ struct FirstSessionMotionAccessTests {
         #expect(access == .denied)
         #expect(!manager.isDeviceMotionActive)
         #expect(
-            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion) == .motionAccessBlocked
+            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion, gate: .block) == .motionAccessBlocked
         )
     }
 
@@ -105,7 +105,7 @@ struct FirstSessionMotionAccessTests {
         #expect(access == .notDetermined)
         #expect(polls == Int(HeadphoneMotionAccessGate.unpromptedGrace / HeadphoneMotionAccessGate.pollInterval))
         #expect(
-            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion) == .ready
+            HeadphoneSessionStartRequirement(motionAccess: access, headphones: .receivingMotion, gate: .block) == .ready
         )
     }
 
@@ -123,7 +123,7 @@ struct FirstSessionMotionAccessTests {
     }
 
     @Test(
-        "Motion & Fitness outranks headphones, and an unprobed start only needs access",
+        "Motion & Fitness outranks headphones, and an unprobed start only needs access, when the check blocks",
         arguments: [
             (HeadphoneMotionAuthorizationState.denied, HeadphoneMotionPresence?.some(.receivingMotion), HeadphoneSessionStartRequirement.motionAccessBlocked),
             (.restricted, .some(.noMotion), .motionAccessBlocked),
@@ -139,7 +139,7 @@ struct FirstSessionMotionAccessTests {
         headphones: HeadphoneMotionPresence?,
         expected: HeadphoneSessionStartRequirement
     ) {
-        #expect(HeadphoneSessionStartRequirement(motionAccess: access, headphones: headphones) == expected)
+        #expect(HeadphoneSessionStartRequirement(motionAccess: access, headphones: headphones, gate: .block) == expected)
     }
 
     // MARK: - The workout session starts with the countdown

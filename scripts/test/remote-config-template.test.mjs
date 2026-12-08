@@ -552,8 +552,18 @@ test("a setting missing from the live backend fails the archive like a switch do
     appFlagKeys(everyParameterSource),
   );
 
-  assert.equal(problems.length, 1);
-  assert.match(problems[0], /workout_sync_recovery_epoch is missing from the live template/);
+  // Every setting, including one whose in-app default is harmless: the gate reports on the
+  // template's shape and never on what the client would fall back to.
+  const settingKeys = appFlagKeys(settingSource);
+  assert.ok(settingKeys.includes("workout_sync_recovery_epoch"));
+  assert.ok(settingKeys.includes("headphone_presence_gate_mode"));
+  assert.equal(problems.length, settingKeys.length);
+  for (const key of settingKeys) {
+    assert.ok(
+      problems.some((problem) => problem.startsWith(`${key} is missing from the live template`)),
+      `${key} must block the archive while it is missing: ${problems.join(" | ")}`,
+    );
+  }
 });
 
 test("captain-only version parameters remain mandatory in the live archive check", () => {

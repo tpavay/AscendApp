@@ -33,6 +33,10 @@ export const SETTING_PARAMETERS = Object.freeze({
   lifecycle_email_paywall_abandoned_delay_hours: Object.freeze({ valueType: "NUMBER", healthyDefault: "2" }),
   lifecycle_email_free_week_unused_delay_hours: Object.freeze({ valueType: "NUMBER", healthyDefault: "24" }),
   lifecycle_email_trial_reminder_lead_hours: Object.freeze({ valueType: "NUMBER", healthyDefault: "24" }),
+  // What a headphone session's start does when no headphone motion arrives (`block`, `warn` or
+  // `off`). Ships at `warn`, the one mode that neither locks a climber out nor drops the probe's
+  // evidence, and the app falls back to it for any value it does not recognise.
+  headphone_presence_gate_mode: Object.freeze({ valueType: "STRING", healthyDefault: "warn" }),
   workout_sync_recovery_epoch: Object.freeze({
     valueType: "NUMBER",
     healthyDefault: "0",

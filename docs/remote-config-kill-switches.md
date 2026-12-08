@@ -89,10 +89,12 @@ The catalog is `AscendApp/Shared/Services/RemoteConfig/RemoteConfigSetting.swift
 | Parameter | Type | Baseline | What moving it does |
 |---|---|---|---|
 | `workout_sync_recovery_epoch` | NUMBER | `0`, only ever increased | Grants every workout whose automatic sync series has stopped exactly one more attempt, fleet-wide, with no binary. `firestore.rules` deploys independently of app releases, so after a rules fix this is the only lever that unsticks the workouts that fix repairs. Gated by `workout_sync_recovery_reopen_enabled` |
+| `headphone_presence_gate_mode` | STRING | `warn` | What a headphone climb or routine start does when `HeadphoneMotionPresenceProbe` sees no headphone motion (`HeadphonePresenceGateMode`): `block` stops it at "Headphones required", `warn` says so and lets the climber start anyway, `off` skips the probe and its wait. Any other value, and a device that has never fetched, is `warn`, so only a published `block` can stop a start. `docs/headphone-motion-diagnostics.md` owns the behaviour |
 | `lifecycle_email_paywall_abandoned_delay_hours`, `lifecycle_email_free_week_unused_delay_hours`, `lifecycle_email_trial_reminder_lead_hours` | NUMBER | `2`, `24`, `24` | Hours before the lifecycle drip email sweeps queue their email (`docs/lifecycle-drip-emails.md`). Read by the Cloud Function, never by the app; a value outside 15 minutes to 14 days falls back to its default |
 
-An unfetched setting resolves to its `shippedDefault` for the same reason a flag does - only `RemoteConfigValue.source == .remote` counts - and zero is that baseline deliberately, so a device's first successful fetch cannot read as a bump.
-Everything else in this document applies to settings too: `workout_sync_recovery_epoch` is published the same way, and the archive preflight refuses a build whose setting is unreachable exactly as it does for a switch.
+An unfetched setting resolves to its `shippedDefault` for the same reason a flag does - only `RemoteConfigValue.source == .remote` counts - and the epoch's zero is that baseline deliberately, so a device's first successful fetch cannot read as a bump.
+Everything else in this document applies to settings too: every setting is published the same way, and the archive preflight refuses a build whose setting is unreachable exactly as it does for a switch.
+A harmless in-app default does not exempt a setting from that: the preflight reports on the live template's shape, never on what the client would fall back to, so `headphone_presence_gate_mode` blocks the archive while it is missing even though the app would warn without it.
 The one difference is the type contract - a setting is held to its own declared type and baseline, not to `BOOLEAN` / `true`.
 
 A moved setting is protected from the full replace exactly as an off switch is: the guard compares the live parameter against the checked-in one, so a bumped epoch stops the publish rather than being restated as `0`.

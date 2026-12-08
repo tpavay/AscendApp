@@ -42,6 +42,13 @@
       "valueType": "NUMBER",
       "description": "Operator recovery epoch, NOT a kill switch. Bump it after a rules or backend fix to give every stopped workout one more automatic sync attempt without shipping a binary. Never decrease it."
     },
+    "headphone_presence_gate_mode": {
+      "defaultValue": {
+        "value": "warn"
+      },
+      "valueType": "STRING",
+      "description": "Setting, NOT a kill switch: what a headphone climb or routine start does when no headphone motion arrives. block stops it, warn says so and lets the climber start anyway, off skips the check. Unknown values warn."
+    },
     "workout_sync_app_access_hold_enabled": {
       "defaultValue": {
         "value": "true"

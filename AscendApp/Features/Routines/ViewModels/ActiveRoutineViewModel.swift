@@ -72,6 +72,9 @@ final class ActiveRoutineViewModel {
     /// What the pre-countdown probe saw, kept for the session's diagnostics. Nil for a session
     /// resumed after the app was killed, which reopens without a countdown.
     private(set) var presenceProbe: HeadphoneMotionPresenceProbeResult?
+    /// The server's headphone check mode when the countdown began. Nil for a resumed session, for
+    /// the same reason.
+    private(set) var presenceGateMode: HeadphonePresenceGateMode?
     /// The connected audio output when recording began, for the same reason Live Climb keeps one.
     private var headphoneRouteAtStart: HeadphoneAudioRouteSnapshot?
     /// The id the draft, the heartbeat and the screen-presence registry all share. Minted here so it
@@ -300,13 +303,21 @@ final class ActiveRoutineViewModel {
         resolvedStopReason.earnsCompetitiveCredit
     }
 
+    /// Keeps what the pre-countdown check saw for the session's diagnostics: the mode the server
+    /// asked for, and the probe's result when that mode ran one.
+    func recordPresenceCheck(gate: HeadphonePresenceGateMode, probe: HeadphoneMotionPresenceProbeResult?) {
+        presenceGateMode = gate
+        presenceProbe = probe
+        AppDiagnosticsRecorder.shared.record(
+            "headphone_presence_checked",
+            level: probe?.presence == .noMotion ? .warning : .info,
+            details: gate.diagnosticDetails(probe: probe)
+        )
+    }
+
     /// Begins the session. A fresh routine counts down from three; a session resumed after the
     /// process died (`skipsCountdown`) is already mid-routine and goes straight back to counting,
     /// with no view required - the background relaunch calls this with nothing on screen.
-    func recordPresenceProbe(_ result: HeadphoneMotionPresenceProbeResult) {
-        presenceProbe = result
-    }
-
     func startSession(modelContext: ModelContext, skipsCountdown: Bool = false) {
         AppDiagnosticsRecorder.shared.record(
             "routine_headphone_session_start_requested",
@@ -584,6 +595,7 @@ final class ActiveRoutineViewModel {
         let splitCurve = stepTimelineRecorder.curve
         var motionDiagnostics = result.diagnostics
         motionDiagnostics?.presenceProbe = presenceProbe
+        motionDiagnostics?.presenceGateMode = presenceGateMode
         let metadata = HeadphoneMotionWorkoutMetadata(
             sampleCount: result.sampleCount,
             trackingMode: .routine,

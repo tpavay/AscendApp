@@ -35,7 +35,7 @@ struct HeadphoneMotionPresenceTests {
         #expect(manager.startDeviceMotionCallCount == 1)
         #expect(!manager.isDeviceMotionActive, "the probe's stream never outlives the probe")
         #expect(
-            HeadphoneSessionStartRequirement(motionAccess: .authorized, headphones: result.presence)
+            HeadphoneSessionStartRequirement(motionAccess: .authorized, headphones: result.presence, gate: .block)
                 == .headphonesRequired
         )
     }
@@ -64,7 +64,7 @@ struct HeadphoneMotionPresenceTests {
         #expect(polls == 3, "no waiting past the first sample")
         #expect(!manager.isDeviceMotionActive)
         #expect(
-            HeadphoneSessionStartRequirement(motionAccess: .authorized, headphones: result.presence) == .ready
+            HeadphoneSessionStartRequirement(motionAccess: .authorized, headphones: result.presence, gate: .block) == .ready
         )
     }
 
@@ -297,6 +297,7 @@ struct HeadphoneMotionPresenceTests {
     @Test("Diagnostics survive the source metadata size cap in the worst case")
     func diagnosticsFitTheCap() throws {
         var diagnostics = Self.diagnostics(connects: 99)
+        diagnostics.presenceGateMode = .block
         for name in ["not_available", "not_authorized", "not_entitled", "cm_102", "cm_103", "other"] {
             for _ in 0..<999 { diagnostics.recordStreamError(name) }
         }

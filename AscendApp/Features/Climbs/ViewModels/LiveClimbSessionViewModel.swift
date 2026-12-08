@@ -265,6 +265,9 @@ final class LiveClimbSessionViewModel {
     /// What the pre-countdown probe saw, kept for the climb's diagnostics. Nil for a session that
     /// resumed after the app was killed, which reopens without a countdown.
     private(set) var presenceProbe: HeadphoneMotionPresenceProbeResult?
+    /// The server's headphone check mode when the countdown began. Nil for a resumed session, for
+    /// the same reason.
+    private(set) var presenceGateMode: HeadphonePresenceGateMode?
 
     init(
         climb: Climb,
@@ -675,16 +678,24 @@ final class LiveClimbSessionViewModel {
         phase == .recording && motionSession.isMotionAccessDenied
     }
 
+    /// Keeps what the pre-countdown check saw for the climb's diagnostics: the mode the server
+    /// asked for, and the probe's result when that mode ran one.
+    func recordPresenceCheck(gate: HeadphonePresenceGateMode, probe: HeadphoneMotionPresenceProbeResult?) {
+        presenceGateMode = gate
+        presenceProbe = probe
+        AppDiagnosticsRecorder.shared.record(
+            "headphone_presence_checked",
+            level: probe?.presence == .noMotion ? .warning : .info,
+            details: gate.diagnosticDetails(probe: probe)
+        )
+    }
+
     /// Starts the workout session with the countdown rather than at GO.
     ///
     /// The first workout session an install ever starts raises Apple's one-time "Health and
     /// Fitness Data" notice; started here it lands while the climber is still watching the
     /// countdown instead of after they have turned to the machine. A phone locked during the
     /// countdown also keeps running, so recording still starts on time.
-    func recordPresenceProbe(_ result: HeadphoneMotionPresenceProbeResult) {
-        presenceProbe = result
-    }
-
     func prepareBackgroundSessionForCountdown() {
         guard phase == .idle, !backgroundSessionService.isRunning else { return }
         backgroundSessionService.start(at: now())
@@ -1538,6 +1549,7 @@ final class LiveClimbSessionViewModel {
         let headphoneRouteAtSave = HeadphoneAudioRouteInspector.currentSnapshot()
         var motionDiagnostics = result.diagnostics
         motionDiagnostics?.presenceProbe = presenceProbe
+        motionDiagnostics?.presenceGateMode = presenceGateMode
         let isMotionCapableHeadphoneConnectedAtStart = motionDiagnostics?.wasReceivingMotionAtStart
         let isMotionCapableHeadphoneConnectedAtSave = motionDiagnostics?.wasReceivingMotionAtStop
         let didHeadphoneMotionDataFlow = result.sampleCount > 0
