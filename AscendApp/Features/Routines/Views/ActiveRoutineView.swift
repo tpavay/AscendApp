@@ -504,6 +504,7 @@ struct ActiveRoutineView: View {
             showingMotionAccessRequirement = false
             showingHeadphoneRequirement = false
             showingHeadphoneWarning = true
+            trackHeadphoneWarning(.shown)
         case .ready:
             startSession()
         }
@@ -518,9 +519,31 @@ struct ActiveRoutineView: View {
 
     /// The warning's way through: the session starts on the probe already recorded.
     private func startWithoutHeadphoneMotion() {
+        trackHeadphoneWarning(.startAnyway)
         showingHeadphoneWarning = false
         startsWithoutHeadphoneMotion = true
         sessionStartRunID += 1
+    }
+
+    private func retryAfterHeadphoneWarning() {
+        trackHeadphoneWarning(.tryAgain)
+        retryHeadphoneRequirement()
+    }
+
+    private func closeHeadphoneWarning() {
+        trackHeadphoneWarning(.close)
+        dismiss()
+    }
+
+    private func trackHeadphoneWarning(_ action: HeadphoneStartWarningAnalyticsEvent.Action) {
+        TelemetryManager.shared.track(
+            HeadphoneStartWarningAnalyticsEvent.startWarned(
+                mode: .routine,
+                action: action,
+                gate: viewModel.presenceGateMode,
+                probe: viewModel.presenceProbe
+            )
+        )
     }
 
     /// Runs the whole start again, probe included: only a fresh sample proves the pair is back.
@@ -585,7 +608,8 @@ struct ActiveRoutineView: View {
             primaryTitle: "Start Anyway",
             primaryAction: startWithoutHeadphoneMotion,
             secondaryTitle: "Try Again",
-            secondaryAction: retryHeadphoneRequirement,
+            secondaryAction: retryAfterHeadphoneWarning,
+            closeAction: closeHeadphoneWarning,
             helpAction: presentCompatibleHeadphones
         )
     }
@@ -598,6 +622,7 @@ struct ActiveRoutineView: View {
         primaryAction: @escaping () -> Void,
         secondaryTitle: String? = nil,
         secondaryAction: (() -> Void)? = nil,
+        closeAction: (() -> Void)? = nil,
         helpAction: (() -> Void)? = nil
     ) -> some View {
         VStack(spacing: 18) {
@@ -638,7 +663,11 @@ struct ActiveRoutineView: View {
                 }
 
                 Button {
-                    dismiss()
+                    if let closeAction {
+                        closeAction()
+                    } else {
+                        dismiss()
+                    }
                 } label: {
                     quietButtonLabel("Close")
                 }

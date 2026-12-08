@@ -31,7 +31,10 @@ The Remote Config setting `headphone_presence_gate_mode` (`HeadphonePresenceGate
 It ships at `warn`, and a device that has never fetched, a missing parameter and any value the app does not recognise all read as `warn`, so the check never locks a climber out unless an operator publishes `block`.
 Motion & Fitness is separate and still stops every mode, because a refused stream counts nothing.
 Try Again runs the probe again; Start Anyway goes to the countdown on the verdict already recorded.
-Every check is also logged as `headphone_presence_checked` (mode, presence, stream error) in the app's diagnostic log mirrored to Crashlytics, the only trace of a climber who saw the warning and left.
+Every check is also logged as `headphone_presence_checked` (mode, presence, stream error) in the app's diagnostic log, which reaches Crashlytics and Sentry only beside a later crash or error report.
+The warning itself is counted in analytics (Firebase Analytics and Mixpanel) as `live_climb_start_warned` (`HeadphoneStartWarningAnalyticsEvent`), the counterpart of the `block` mode's `live_climb_start_blocked`.
+It fires once when the screen appears (`action` `shown`) and once for the climber's answer (`start_anyway`, `try_again` or `close`), with `mode` (`live_climb`, `just_climb` or `routine`), `gate_mode`, the probe's `presence` and its `stream_error` (`none` when CoreMotion reported none).
+A climber who saw the warning and left saves no climb, so this event is where that start is found; it carries no climber identity beyond what every analytics event already has.
 `HeadphoneMotionReadinessService` still answers whether the device supports headphone motion at all, and nothing reads it as a connection.
 A session resumed after the app was killed reopens without a countdown, so it is never probed.
 

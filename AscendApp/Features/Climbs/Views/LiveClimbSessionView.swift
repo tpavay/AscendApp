@@ -1045,14 +1045,37 @@ struct LiveClimbSessionView: View {
         countdownValue = 3
         showingHeadphoneWarning = true
         viewModel.cancelPreparedBackgroundSession()
+        trackHeadphoneWarning(.shown)
     }
 
     /// The warning's way through: the countdown runs on the probe already recorded.
     private func startWithoutHeadphoneMotion() {
+        trackHeadphoneWarning(.startAnyway)
         showingHeadphoneWarning = false
         startsWithoutHeadphoneMotion = true
         countdownValue = 3
         countdownRunID += 1
+    }
+
+    private func retryAfterHeadphoneWarning() {
+        trackHeadphoneWarning(.tryAgain)
+        retryHeadphoneCountdown()
+    }
+
+    private func closeHeadphoneWarning() {
+        trackHeadphoneWarning(.close)
+        dismiss()
+    }
+
+    private func trackHeadphoneWarning(_ action: HeadphoneStartWarningAnalyticsEvent.Action) {
+        TelemetryManager.shared.track(
+            HeadphoneStartWarningAnalyticsEvent.startWarned(
+                mode: viewModel.mode.draftKind,
+                action: action,
+                gate: viewModel.presenceGateMode,
+                probe: viewModel.presenceProbe
+            )
+        )
     }
 
     private func showHeadphoneRequirement() {
@@ -1220,10 +1243,10 @@ struct LiveClimbSessionView: View {
             primaryTitle: "Start Anyway",
             primaryAction: startWithoutHeadphoneMotion,
             secondaryTitle: "Try Again",
-            secondaryAction: retryHeadphoneCountdown,
+            secondaryAction: retryAfterHeadphoneWarning,
             links: [
                 LiveClimbOverlayLink(title: "See compatible headphones", action: presentCompatibleHeadphones),
-                LiveClimbOverlayLink(title: "Close", isQuiet: true, action: { dismiss() }),
+                LiveClimbOverlayLink(title: "Close", isQuiet: true, action: closeHeadphoneWarning),
             ]
         )
     }
