@@ -310,6 +310,7 @@ private struct StubSettingReader: RemoteConfigSettingReading {
     let epoch: Int
 
     func integer(_ setting: RemoteConfigSetting) -> Int { epoch }
+    func string(_ setting: RemoteConfigSetting) -> String { setting.shippedDefault }
 }
 
 /// Accepts every write, so a re-opened climb is observably in the cloud and one that was never

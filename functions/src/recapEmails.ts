@@ -16,9 +16,14 @@
  * climber whether or not they have an email address, and never overwrites a
  * recap that already exists - a re-run can never reset a `seenAt`.
  *
- * SEND (13:00 UTC, `weeklyRecapEmails` / `monthlyRecapEmails`) reads those
- * stored recaps back and maps each one onto the existing email payloads, so
- * the app and the email can never disagree about a climber's period. The
+ * SEND (`weeklyRecapEmails` / `monthlyRecapEmails`, every fifteen minutes
+ * through the day after the close) reads those stored recaps back and maps
+ * each one onto the existing email payloads, so the app and the email can
+ * never disagree about a climber's period. Each climber's email goes out at
+ * 9:00 on their own clock (`recapEmailSendAt`), in the zone their app last
+ * reported (`email/climberTimeZone.ts`), and their day is reserved for it
+ * ahead of that morning so no lower-priority email takes it
+ * (`email/dailyEmailCap.ts`, docs/email-schedule.md). The
  * send keeps every rule the emails always had: an email address is
  * required, consent is gated at enqueue, the dedupe key is per climber per
  * period, and a zero-activity climber who has already come back (latest
@@ -123,10 +128,13 @@
  * `orderBy("startedAt", "desc").limit(1)` read of their latest workout
  * before the period closed, for the real gap
  * (`fetchLatestWorkoutStartedAt`). Neither is a scan. An active climber also
- * costs one read of their few newest devices, for their calendar's time zone.
- * The send step adds one more of those latest-workout reads per zero-activity
- * recap, unbounded by the period this time, because "already came back" is a
- * fact about 13:00, not about 00:30. Per-recipient composition, and
+ * costs up to three reads for their calendar's time zone
+ * (`resolveClimberTimeZone`). The send step adds one more of those
+ * latest-workout reads per zero-activity recap, unbounded by the period this
+ * time, because "already came back" is a fact about the climber's morning,
+ * not about 00:30. Each send sweep costs, per recap, one read of its email
+ * job; until that job exists, also the time zone, the day reservation and
+ * the email checks. Per-recipient composition, and
  * per-recipient enqueue, run with bounded concurrency
  * (`RECIPIENT_CONCURRENCY`), not sequentially, so a large cohort cannot run
  * the 540s invocation out the clock and silently strand the rest of a
@@ -137,8 +145,11 @@
  *   - Compose time: weekly Monday 00:30 UTC, monthly the 1st at 00:30 UTC,
  *     fifteen minutes after the 00:15 UTC finalizer
  *     (leaderboardAchievements.ts) - see COMPOSE WAITS FOR THE FINALIZER.
- *     Send time: weekly Monday 13:00 UTC, monthly the 1st at 13:00 UTC,
- *     unchanged from when the email composed itself.
+ *     Send time: 9:00 on the climber's own clock, the Monday the week
+ *     closed or the 1st the month closed - or the next morning where that
+ *     9:00 comes before the close plus the finalizer grace (UTC+9 and east).
+ *     A sweep that missed it makes it up until 21:00 local, then the email
+ *     is not sent (`recapSendTiming`).
  *   - A climber gets one recap email a morning: when the 1st is a Monday,
  *     the weekly send leaves out everyone the monthly email goes to
  *     (`monthlyEmailGoesInstead`). It asks rather than assumes, so a month
@@ -253,8 +264,20 @@ import {
   referenceStepCount,
 } from "./climbDropNotifications";
 import {runWithBoundedConcurrency} from "./concurrency";
+import {formatFloors} from "./floors";
 import {localMomentIn} from "./email/birthday";
-import {resolveClimberTimeZone} from "./email/climberTimeZone";
+import {
+  type ClimberTimeZoneSource,
+  resolveClimberTimeZone,
+  resolveClimberTimeZoneWithSource,
+} from "./email/climberTimeZone";
+import {
+  dailyEmailDayKey,
+  dailyEmailRuleFor,
+  releaseDailyEmailDay,
+  reserveDailyEmailDay,
+} from "./email/dailyEmailCap";
+import {firstLocalHourAtOrAfter} from "./email/localSendTime";
 import {
   goLinkURL,
   isEmailTypeEnabled,
@@ -262,6 +285,11 @@ import {
 } from "./email/config";
 import {keepNewestRow} from "./leaderboardResults";
 import {
+  isLifecycleEmailAllowed,
+  readCommunicationPreferences,
+} from "./email/preferences";
+import {
+  buildEmailJobId,
   enqueueLifecycleEmailIfAllowed,
   type EnqueueLifecycleEmailOutcome,
 } from "./email/queue";
@@ -319,6 +347,26 @@ const FINALIZATION_GRACE_MS = 60 * 60 * 1000;
 const MAX_WEEKLY_STREAK_LOOKBACK = 26;
 /** Recipients composed and enqueued at once, per sweep. */
 const RECIPIENT_CONCURRENCY = 10;
+/**
+ * A send sweep in the first this-many minutes of an hour runs the compose
+ * pass first: the first of the four sweeps each hour, so a late sync is
+ * picked up hourly without re-reading every cohort every fifteen minutes.
+ */
+const RECAP_COMPOSE_AT_SEND_MINUTES = 15;
+/** The local hour every recap email goes out at. */
+export const RECAP_SEND_HOUR = 9;
+/**
+ * How long after a climber's 9:00 a later sweep may still send their recap:
+ * until 9 PM, so a missed sweep is made up but a morning email never lands
+ * at night.
+ */
+const RECAP_SEND_WINDOW_MS = 12 * 60 * 60 * 1000;
+/**
+ * From the close plus the grace, the span in which some climber's recap can
+ * be due: the furthest morning is a day and an hour away (a zone at UTC-12,
+ * or one whose clocks went back that night), plus the send window.
+ */
+const RECAP_SEND_SPAN_MS = 25 * 60 * 60 * 1000 + RECAP_SEND_WINDOW_MS;
 
 export type RecapCadence = "weekly" | "monthly";
 export type RecapVariant = "active" | "inactive" | "never_climbed";
@@ -438,6 +486,15 @@ export interface RecapSendSummary {
   /** Recaps the send's own compose pass had to create. */
   composedAtSend: number;
   errors: number;
+  /** Recaps whose climber's 9:00 has not come yet; their day is reserved. */
+  notYetDue: number;
+  /** Recaps whose climber's send window closed before any sweep sent them. */
+  missedSendWindow: number;
+  /**
+   * True when no climber's morning for the period is early or due, so the
+   * sweep read nothing.
+   */
+  outsideSendSpan: boolean;
   periodKey: string;
   queued: number;
   recapCount: number;
@@ -450,6 +507,8 @@ export interface RecapSendSummary {
   skippedNeverClimbed: number;
   skippedNoEmail: number;
   suppressed: number;
+  /** Where each climber's zone came from, this sweep. */
+  timeZoneSources: Record<ClimberTimeZoneSource, number>;
 }
 
 // =============================================================================
@@ -818,17 +877,25 @@ export function percentileBand(
  * @param {number} current - This period's total
  * @param {number | null} previous - The prior period's total, if any
  * @param {string} label - Chip label, e.g. "vs last week"
+ * @param {function(number): string} format - Writes the gain; floors pass
+ *   `formatFloors`, because a floor total can be decimal
  * @return {RecapDeltaChip | undefined} The chip, only for a genuine increase
  */
 export function buildDeltaChip(
   current: number,
   previous: number | null,
-  label: string
+  label: string,
+  format: (value: number) => string = formatCount
 ): RecapDeltaChip | undefined {
   if (previous === null || current <= previous) {
     return undefined;
   }
-  return {direction: "up", label, value: formatCount(current - previous)};
+  const value = format(current - previous);
+  // A gain too small to survive the format is no gain a climber can read.
+  if (value === "0") {
+    return undefined;
+  }
+  return {direction: "up", label, value};
 }
 
 /**
@@ -900,6 +967,70 @@ export function sharesSendDayWithMonthly(
   period: ClosedLeaderboardPeriod
 ): boolean {
   return period.timeFrame === "weekly" && period.endAt.getUTCDate() === 1;
+}
+
+/** How a recap email stands against its climber's morning. */
+export type RecapSendTiming = "early" | "due" | "missed";
+
+/**
+ * When a climber's recap email for a closed period goes out: 9:00 on their
+ * own clock, on the first morning after compose has stopped waiting for the
+ * finalizer (`FINALIZATION_GRACE_MS` past the close).
+ *
+ * For most of the world that is the Monday the week closed, or the 1st the
+ * month closed. Where 9:00 that day comes before the close plus the grace -
+ * UTC+9 and east of it (Tokyo, Seoul, Sydney, Auckland) - it is the next
+ * morning, Tuesday or the 2nd, because the period being recapped has not
+ * finished yet at their Monday 9:00. Daylight saving is the zone's own: the
+ * morning is 9:00 on the clock on the wall, whatever the offset that day.
+ * @param {ClosedLeaderboardPeriod} period - The closed window
+ * @param {string} timeZone - The climber's IANA zone
+ * @return {Date} The send instant
+ */
+export function recapEmailSendAt(
+  period: ClosedLeaderboardPeriod,
+  timeZone: string
+): Date {
+  return firstLocalHourAtOrAfter(
+    new Date(period.endAt.getTime() + FINALIZATION_GRACE_MS),
+    timeZone,
+    RECAP_SEND_HOUR
+  );
+}
+
+/**
+ * Whether a recap email is not due yet, due, or past its window. A sweep
+ * that failed or did not run is made up by a later one until the window
+ * closes; past that, a morning email would arrive in the evening, so it is
+ * not sent at all.
+ * @param {Date} sendAt - The climber's send instant (`recapEmailSendAt`)
+ * @param {Date} now - The sweep's clock
+ * @return {RecapSendTiming} Where the sweep stands
+ */
+export function recapSendTiming(sendAt: Date, now: Date): RecapSendTiming {
+  if (now < sendAt) {
+    return "early";
+  }
+  return now.getTime() - sendAt.getTime() < RECAP_SEND_WINDOW_MS ?
+    "due" :
+    "missed";
+}
+
+/**
+ * Whether any climber's recap email for a period can be early or due now.
+ * Every zone's morning falls within a day of the close plus the grace, so
+ * outside this span a send sweep has nothing to do and reads nothing.
+ * @param {ClosedLeaderboardPeriod} period - The closed window
+ * @param {Date} now - The sweep's clock
+ * @return {boolean} True inside the span
+ */
+export function isWithinRecapSendSpan(
+  period: ClosedLeaderboardPeriod,
+  now: Date
+): boolean {
+  const opensAt = period.endAt.getTime() + FINALIZATION_GRACE_MS;
+  return now.getTime() >= opensAt &&
+    now.getTime() < opensAt + RECAP_SEND_SPAN_MS;
 }
 
 /**
@@ -1155,7 +1286,8 @@ export function buildActiveRecapEmailPayload(
     floorsDelta: buildDeltaChip(
       active.floors,
       active.previousFloors,
-      deltaLabel
+      deltaLabel,
+      formatFloors
     ),
     landmarksFinished: active.landmarksFinished,
     percentileBand: active.percentileBand ?? undefined,
@@ -2229,14 +2361,119 @@ async function monthlyEmailGoesInstead(
 }
 
 /**
- * Builds and enqueues one stored recap's email.
+ * The email type a stored recap is sent as.
+ * @param {RecapCadence} cadence - Weekly or monthly
+ * @param {"active" | "inactive"} variant - The emailed variant
+ * @return {EmailType} The recap's email type
+ */
+function recapEmailType(
+  cadence: RecapCadence,
+  variant: "active" | "inactive"
+): EmailType {
+  if (cadence === "weekly") {
+    return variant === "active" ? "weekly_recap_active" : "weekly_recap_inactive";
+  }
+  return variant === "active" ? "monthly_recap_active" : "monthly_recap_inactive";
+}
+
+/**
+ * Decides whether one stored recap is emailed, and with what: the rules the
+ * recap email always had. A zero-activity climber who already came back is
+ * not told they were missed, and one whose climb synced late gets the real
+ * gap written back first; "We missed you" stops at its last gap; a weekly
+ * gives way to the monthly sent the same morning; and there must be an
+ * address to send to and the climber's consent. Returns null, after
+ * counting why, when the email does not go.
+ * @param {admin.firestore.Firestore} firestore - Admin Firestore instance
+ * @param {ClosedLeaderboardPeriod} period - The closed window
+ * @param {admin.firestore.DocumentReference} reference - The recap document
+ * @param {StoredRecap} recap - The parsed, emailed-variant recap
+ * @param {string} uid - The climber
+ * @param {RecapSendSummary} summary - Sweep counters to update
+ * @param {Date} now - The sweep's clock
+ * @return {Promise<object | null>} The address and content, when it goes
+ */
+async function resolveRecapEmail(
+  firestore: admin.firestore.Firestore,
+  period: ClosedLeaderboardPeriod,
+  reference: admin.firestore.DocumentReference,
+  recap: Exclude<StoredRecap, {variant: "never_climbed"}>,
+  uid: string,
+  summary: RecapSendSummary,
+  now: Date
+): Promise<{
+  content: {emailType: EmailType; payload: EmailJobPayload};
+  email: string;
+} | null> {
+  let inactive = recap.variant === "inactive" ? recap.inactive : null;
+  if (inactive) {
+    const lastActiveAt = await fetchLatestWorkoutStartedAt(firestore, uid);
+    if (lastActiveAt && lastActiveAt >= period.startAt) {
+      summary.suppressed += 1;
+      return null;
+    }
+    const storedLastClimbAt = inactive.lastClimbAt?.toDate() ?? null;
+    if (
+      lastActiveAt &&
+      (!storedLastClimbAt || lastActiveAt > storedLastClimbAt)
+    ) {
+      inactive = {
+        ...inactive,
+        gapCount: recap.cadence === "weekly" ?
+          weeksSince(lastActiveAt, now) :
+          monthsSince(lastActiveAt, now),
+        lastClimbAt: admin.firestore.Timestamp.fromDate(lastActiveAt),
+      };
+      await reference.update({inactive});
+    }
+    if (!isInactiveEmailDue(recap.cadence, inactive)) {
+      summary.skippedGapCap += 1;
+      return null;
+    }
+  }
+  if (await monthlyEmailGoesInstead(firestore, uid, period)) {
+    summary.skippedForMonthly += 1;
+    return null;
+  }
+
+  const email = await fetchUserEmail(firestore, uid);
+  if (!email) {
+    summary.skippedNoEmail += 1;
+    return null;
+  }
+  if (!isLifecycleEmailAllowed(await readCommunicationPreferences(uid))) {
+    summary.suppressed += 1;
+    return null;
+  }
+
+  const emailType = recapEmailType(recap.cadence, recap.variant);
+  const payload: EmailJobPayload = recap.variant === "active" ?
+    buildActiveRecapEmailPayload(
+      recap.cadence,
+      recap.periodLabel,
+      recap.active
+    ) :
+    buildInactiveRecapEmailPayload(
+      recap.cadence,
+      recap.periodLabel,
+      inactive ?? recap.inactive
+    );
+  return {content: {emailType, payload}, email};
+}
+
+/**
+ * Handles one stored recap in a send sweep. The recap goes out at 9:00 on
+ * its climber's own clock (`recapEmailSendAt`), so most sweeps find it early
+ * or already sent: an early one only reserves its climber's day for the
+ * recap (`reserveDailyEmailDay`), so a drop or birthday processed before
+ * 9:00 that day gives way to it, and a due one is enqueued.
  * @param {admin.firestore.Firestore} firestore - Admin Firestore instance
  * @param {ClosedLeaderboardPeriod} period - The closed window
  * @param {admin.firestore.DocumentReference} reference - The recap document
  * @param {StoredRecap} recap - The parsed recap
  * @param {RecapSendSummary} summary - Sweep counters to update
  * @param {Date} now - The sweep's clock
- * @return {Promise<void>} Resolves once queued, suppressed, or skipped
+ * @return {Promise<void>} Resolves once queued, reserved, or skipped
  */
 async function sendStoredRecap(
   firestore: admin.firestore.Firestore,
@@ -2255,71 +2492,81 @@ async function sendStoredRecap(
     return;
   }
 
-  let inactive = recap.variant === "inactive" ? recap.inactive : null;
-  if (inactive) {
-    const lastActiveAt = await fetchLatestWorkoutStartedAt(firestore, uid);
-    if (lastActiveAt && lastActiveAt >= period.startAt) {
-      summary.suppressed += 1;
-      return;
-    }
-    const storedLastClimbAt = inactive.lastClimbAt?.toDate() ?? null;
-    if (
-      lastActiveAt &&
-      (!storedLastClimbAt || lastActiveAt > storedLastClimbAt)
-    ) {
-      inactive = {
-        ...inactive,
-        gapCount: recap.cadence === "weekly" ?
-          weeksSince(lastActiveAt, now) :
-          monthsSince(lastActiveAt, now),
-        lastClimbAt: admin.firestore.Timestamp.fromDate(lastActiveAt),
-      };
-      await reference.update({inactive});
-    }
-    if (!isInactiveEmailDue(recap.cadence, inactive)) {
-      summary.skippedGapCap += 1;
-      return;
-    }
-  }
-  if (await monthlyEmailGoesInstead(firestore, uid, period)) {
-    summary.skippedForMonthly += 1;
+  // Every sweep after the climber's own morning finds their job here, for
+  // one read, before anything else is looked up again.
+  const dedupeKey = buildRecapDedupeKey(recap.cadence, recap.periodKey, uid);
+  const existingJob = await firestore
+    .collection("email_jobs")
+    .doc(buildEmailJobId(dedupeKey))
+    .get();
+  if (existingJob.exists) {
+    summary.alreadyQueued += 1;
     return;
   }
 
-  const email = await fetchUserEmail(firestore, uid);
-  if (!email) {
-    summary.skippedNoEmail += 1;
+  const {source, timeZone} =
+    await resolveClimberTimeZoneWithSource(firestore, uid);
+  summary.timeZoneSources[source] += 1;
+  const sendAt = recapEmailSendAt(period, timeZone);
+  const timing = recapSendTiming(sendAt, now);
+  const day = {dayKey: dailyEmailDayKey(sendAt, timeZone), dedupeKey, uid};
+
+  // A recap that is not going out holds no climber's day, and only one that
+  // would have gone out can have missed its window.
+  const resolved = await resolveRecapEmail(
+    firestore,
+    period,
+    reference,
+    recap,
+    uid,
+    summary,
+    now
+  );
+  if (!resolved) {
+    await releaseDailyEmailDay(firestore, day);
+    return;
+  }
+  if (timing === "missed") {
+    summary.missedSendWindow += 1;
+    logger.warn("recapEmails.sendWindowMissed", {
+      cadence: recap.cadence,
+      periodKey: recap.periodKey,
+      sendAt: sendAt.toISOString(),
+      uid,
+    });
+    await releaseDailyEmailDay(firestore, day);
     return;
   }
 
-  const weekly = recap.cadence === "weekly";
-  const content: {emailType: EmailType; payload: EmailJobPayload} =
-    recap.variant === "active" ?
-      {
-        emailType: weekly ? "weekly_recap_active" : "monthly_recap_active",
-        payload: buildActiveRecapEmailPayload(
-          recap.cadence,
-          recap.periodLabel,
-          recap.active
-        ),
-      } :
-      {
-        emailType: weekly ? "weekly_recap_inactive" : "monthly_recap_inactive",
-        payload: buildInactiveRecapEmailPayload(
-          recap.cadence,
-          recap.periodLabel,
-          inactive ?? recap.inactive
-        ),
-      };
+  // A recap this environment does not deliver must not hold the climber's
+  // day against an email it does.
+  const rule = dailyEmailRuleFor(resolved.content.emailType);
+  if (rule && isEmailTypeEnabled(resolved.content.emailType)) {
+    await reserveDailyEmailDay(firestore, {
+      ...day,
+      emailType: resolved.content.emailType,
+      priority: rule.priority,
+      timeZone,
+    });
+  }
+
+  if (timing === "early") {
+    summary.notYetDue += 1;
+    return;
+  }
+
   const outcome = await enqueueLifecycleEmailIfAllowed(firestore, {
-    dedupeKey: buildRecapDedupeKey(recap.cadence, recap.periodKey, uid),
-    emailType: content.emailType,
-    payload: content.payload,
-    recipientEmail: email,
+    dedupeKey,
+    emailType: resolved.content.emailType,
+    payload: resolved.content.payload,
+    recipientEmail: resolved.email,
     sourceRef: reference.path,
     uid,
   });
   recordOutcome(summary, outcome);
+  if (outcome !== "queued" && outcome !== "already_queued") {
+    await releaseDailyEmailDay(firestore, day);
+  }
 }
 
 /**
@@ -2342,15 +2589,20 @@ function recordOutcome(
 }
 
 /**
- * Sends the recap email for every recap stored for the period that just
- * closed, always from the stored document so the app and the email agree.
+ * One send sweep for the period that just closed: emails every climber
+ * whose 9:00 has come (`recapEmailSendAt`), always from the stored document
+ * so the app and the email agree, and reserves the day of every climber
+ * whose morning is still ahead. Sweeps run every fifteen minutes while any
+ * climber's morning can be early or due (`isWithinRecapSendSpan`); outside
+ * that span a sweep returns at once and reads nothing.
  *
- * It first runs compose itself - create-only, so a stored recap and its
- * `seenAt` are never replaced - which makes the send self-sufficient when
- * the 00:30 compose never ran (a first deploy after it), and recomposes an
- * inactive recap a late-synced climb in the period made active. That pass
- * is best effort: if it fails, the failure is logged and the recaps already
- * stored still send, each still behind its own per-climber checks.
+ * The first sweep of each hour first runs compose itself - create-only, so a
+ * stored recap and its `seenAt` are never replaced - which makes the send
+ * self-sufficient when the 00:30 compose never ran (a first deploy after
+ * it), and recomposes an inactive recap a late-synced climb in the period
+ * made active, right up to each climber's own morning. That pass is best
+ * effort: if it fails, the failure is logged and the recaps already stored
+ * still send, each still behind its own per-climber checks.
  * @param {RecapCadence} cadence - Weekly or monthly
  * @param {Date} now - The sweep's clock, injectable for tests
  * @param {CohortScanBound} recapScanBound - Stored-recap scan page bound,
@@ -2367,27 +2619,15 @@ export async function runRecapSend(
   cohortScanBound: CohortScanBound = DEFAULT_COHORT_SCAN_BOUND,
   compose: typeof runRecapCompose = runRecapCompose
 ): Promise<RecapSendSummary> {
-  const firestore = admin.firestore();
   const period = previousPeriod(cadence, now);
   const recapId = buildRecapDocumentId(cadence, period.key);
-  let composedAtSend = 0;
-  try {
-    const composed = await compose(cadence, now, cohortScanBound);
-    composedAtSend = composed.composed;
-    if (composed.errors > 0 || composed.outcome !== "composed") {
-      logger.error("recapEmails.composeAtSendDegraded", composed);
-    }
-  } catch (error) {
-    logger.error("recapEmails.composeAtSendDegraded", {
-      cadence,
-      errorMessage: error instanceof Error ? error.message : "unknown_error",
-      periodKey: period.key,
-    });
-  }
   const summary: RecapSendSummary = {
     alreadyQueued: 0,
-    composedAtSend,
+    composedAtSend: 0,
     errors: 0,
+    missedSendWindow: 0,
+    notYetDue: 0,
+    outsideSendSpan: false,
     periodKey: period.key,
     queued: 0,
     recapCount: 0,
@@ -2397,7 +2637,32 @@ export async function runRecapSend(
     skippedNeverClimbed: 0,
     skippedNoEmail: 0,
     suppressed: 0,
+    timeZoneSources: {app: 0, default: 0, device: 0, location: 0},
   };
+  if (!isWithinRecapSendSpan(period, now)) {
+    summary.outsideSendSpan = true;
+    return summary;
+  }
+
+  const firestore = admin.firestore();
+  // A climb that synced after the 00:30 UTC compose must reach the recap
+  // before its climber's own 9:00, and every UTC hour is 9:00 somewhere, so
+  // the recompose runs hourly across the whole send span.
+  if (now.getUTCMinutes() < RECAP_COMPOSE_AT_SEND_MINUTES) {
+    try {
+      const composed = await compose(cadence, now, cohortScanBound);
+      summary.composedAtSend = composed.composed;
+      if (composed.errors > 0 || composed.outcome !== "composed") {
+        logger.error("recapEmails.composeAtSendDegraded", composed);
+      }
+    } catch (error) {
+      logger.error("recapEmails.composeAtSendDegraded", {
+        cadence,
+        errorMessage: error instanceof Error ? error.message : "unknown_error",
+        periodKey: period.key,
+      });
+    }
+  }
 
   // The composite index on `cadence` + `periodKey` ends in the implicit
   // document-name order, so this pages without a second index.
@@ -2609,7 +2874,8 @@ export const composeMonthlyRecaps = onSchedule(
 );
 
 /**
- * Runs one scheduled send and reports it.
+ * Runs one scheduled send sweep and reports it. A sweep outside the period's
+ * send span did nothing and logs nothing.
  * @param {string} name - The scheduled function's name, for the log line
  * @param {RecapCadence} cadence - Weekly or monthly
  * @return {Promise<void>} Resolves when the sweep is done
@@ -2619,20 +2885,27 @@ async function runScheduledRecapSend(
   cadence: RecapCadence
 ): Promise<void> {
   const summary = await runRecapSend(cadence, new Date());
-  const degraded = summary.errors > 0 || summary.recapsMissing;
+  if (summary.outsideSendSpan) {
+    return;
+  }
+  const degraded = summary.errors > 0 || summary.recapsMissing ||
+    summary.missedSendWindow > 0;
   const write = degraded ? logger.error : logger.log;
   write(`${name} sweep completed`, summary);
 }
 
 /**
- * Emails every eligible climber the weekly recap compose stored. Monday
- * 13:00 UTC.
+ * Emails each climber the weekly recap compose stored, at 9:00 on their own
+ * clock. Every fifteen minutes on Monday and Tuesday UTC, which holds every
+ * zone's morning after a week that closes at Monday 00:00 UTC; each sweep
+ * checks the real span itself.
  */
 export const weeklyRecapEmails = onSchedule(
   {
     memory: "512MiB",
-    schedule: "0 13 * * 1",
-    // On a Monday that is the 1st it reads which monthly types are enabled.
+    schedule: "*/15 * * * 1,2",
+    // Reads which recap types this environment delivers, for the
+    // one-email-a-day reservation and the monthly-instead rule.
     secrets: [transactionalEmailConfig],
     timeoutSeconds: 540,
     timeZone: "Etc/UTC",
@@ -2643,13 +2916,16 @@ export const weeklyRecapEmails = onSchedule(
 );
 
 /**
- * Emails every eligible climber the monthly recap compose stored. The 1st
- * of the month, 13:00 UTC.
+ * Emails each climber the monthly recap compose stored, at 9:00 on their
+ * own clock. Every fifteen minutes on the 1st and 2nd UTC.
  */
 export const monthlyRecapEmails = onSchedule(
   {
     memory: "512MiB",
-    schedule: "0 13 1 * *",
+    schedule: "*/15 * 1,2 * *",
+    // Reads which recap types this environment delivers, for the
+    // one-email-a-day reservation.
+    secrets: [transactionalEmailConfig],
     timeoutSeconds: 540,
     timeZone: "Etc/UTC",
   },

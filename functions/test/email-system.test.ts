@@ -293,6 +293,28 @@ test("weekly active recap states the period totals in past tense", () => {
   assert.doesNotMatch(rendered.text, /this week/i);
 });
 
+test("a decimal floors total reads to one decimal in text and html", () => {
+  const rendered = renderWeeklyRecapActiveEmail({
+    ...baseWeeklyActivePayload,
+    totalFloors: 212.5,
+  });
+
+  assert.match(rendered.text, /212\.5 floors/);
+  assert.match(rendered.html, /212\.5/);
+
+  const nearlyWhole = renderWeeklyRecapActiveEmail({
+    ...baseWeeklyActivePayload,
+    totalFloors: 76.97,
+  });
+  assert.match(nearlyWhole.text, /\b77 floors/);
+
+  const half = renderWeeklyRecapActiveEmail({
+    ...baseWeeklyActivePayload,
+    totalFloors: 0.5,
+  });
+  assert.match(half.text, /0\.5 floors/);
+});
+
 test("a count of one takes the singular in html, text and preheader", () => {
   const rendered = renderWeeklyRecapActiveEmail({
     ...baseWeeklyActivePayload,

@@ -676,6 +676,7 @@ private struct StubSettingReader: RemoteConfigSettingReading {
     let epoch: Int
 
     func integer(_ setting: RemoteConfigSetting) -> Int { epoch }
+    func string(_ setting: RemoteConfigSetting) -> String { setting.shippedDefault }
 }
 
 @MainActor

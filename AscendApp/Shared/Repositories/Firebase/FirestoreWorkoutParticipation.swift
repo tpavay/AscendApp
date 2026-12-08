@@ -4,7 +4,7 @@ struct FirestoreWorkoutParticipationMetricsSnapshot: Codable, Equatable, Sendabl
     let startedAt: Date
     let durationSeconds: Double
     let steps: Int
-    let floors: Int
+    let floors: Double
     let stepsPerMinute: Double
 }
 

@@ -7,6 +7,8 @@
  * that can reach a climber's Strava is a climb Ascend itself recorded.
  */
 
+import {floorsNoun, formatFloors} from "../floors";
+
 export interface StravaActivityWorkout {
   workoutId: string;
   name: string;
@@ -193,7 +195,7 @@ export function buildStravaDescription(
 ): string {
   const lines = [
     `${formatCount(workout.steps)} steps · ` +
-      `${formatCount(workout.floors)} floors`,
+      `${formatFloors(workout.floors)} ${floorsNoun(workout.floors)}`,
   ];
   const minutes = workout.durationSeconds / 60;
   if (minutes > 0 && workout.steps > 0) {

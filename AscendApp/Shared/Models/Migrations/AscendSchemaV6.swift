@@ -16,19 +16,20 @@ import SwiftData
 /// eligibility from `source`, `steps` and `durationSeconds`, so what this stores is the device's
 /// record of that verdict, for the surfaces that explain it.
 ///
-/// Frozen by `AscendSchemaV7`, which added a model and changed none of these. It still names the
-/// live types, as V4 does for the models that never changed after it.
+/// Frozen by `AscendSchemaV7`, which added a model and changed none of these. It names V7's frozen
+/// copies of the workout trio and `LeaderboardStats`, the shape both versions shipped, because
+/// `AscendSchemaV8` changed those live types; every other model it lists by its live type.
 enum AscendSchemaV6: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(6, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
         [
-            Workout.self,
-            WorkoutSourceLink.self,
-            WorkoutParticipation.self,
+            AscendSchemaV7.Workout.self,
+            AscendSchemaV7.WorkoutSourceLink.self,
+            AscendSchemaV7.WorkoutParticipation.self,
             WorkoutSyncOutboxEntry.self,
             ActiveHeadphoneWorkoutDraft.self,
-            LeaderboardStats.self,
+            AscendSchemaV7.LeaderboardStats.self,
             Routine.self,
             RoutineFolder.self,
             ClimbAttempt.self,

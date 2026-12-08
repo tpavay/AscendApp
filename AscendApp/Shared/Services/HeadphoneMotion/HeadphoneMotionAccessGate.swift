@@ -80,19 +80,33 @@ final class HeadphoneMotionAccessGate {
 enum HeadphoneSessionStartRequirement: Equatable {
     /// Motion & Fitness is off, so nothing could be counted: send the climber to Settings.
     case motionAccessBlocked
-    /// No motion-capable headphones are connected.
+    /// No headphone motion arrived and the operator set the check to block: nothing starts until a
+    /// fresh probe sees a sample.
     case headphonesRequired
+    /// No headphone motion arrived and the check only warns: say so, and let the climber start
+    /// anyway.
+    case headphonesNotDetected
     case ready
 
-    /// `headphones` is nil for a flow that does not gate on headphones before its countdown.
+    /// `headphones` is what `HeadphoneMotionPresenceProbe` saw; it is only asked once Motion &
+    /// Fitness allows counting, so a refusal is never reported as missing headphones. `gate` is
+    /// how hard a probe that saw nothing stops the start (``HeadphonePresenceGateMode``).
     init(
         motionAccess: HeadphoneMotionAuthorizationState,
-        headphones: HeadphoneMotionReadiness?
+        headphones: HeadphoneMotionPresence?,
+        gate: HeadphonePresenceGateMode
     ) {
         if motionAccess.blocksStepCounting {
             self = .motionAccessBlocked
-        } else if let headphones, !headphones.canStartLiveClimb {
-            self = .headphonesRequired
+        } else if headphones == .noMotion {
+            switch gate {
+            case .block:
+                self = .headphonesRequired
+            case .warn:
+                self = .headphonesNotDetected
+            case .off:
+                self = .ready
+            }
         } else {
             self = .ready
         }

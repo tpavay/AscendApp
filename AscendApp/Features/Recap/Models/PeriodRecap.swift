@@ -26,7 +26,7 @@ struct PeriodRecap: Identifiable, Equatable, Sendable {
         let percentileBand: String?
         let climbs: Int
         let steps: Int
-        let floors: Int
+        let floors: Double
         let previousClimbs: Int?
         let previousSteps: Int?
         /// The exact rank the period's achievement record froze, when one was awarded.

@@ -34,14 +34,16 @@ struct AuthenticatedSessionWorkChainTests {
         log: ChainLog,
         hydrate: @escaping AuthenticatedSessionWorkChain.Step = {},
         entitlements: @escaping AuthenticatedSessionWorkChain.Step = {},
-        uploads: @escaping AuthenticatedSessionWorkChain.Step = {}
+        uploads: @escaping AuthenticatedSessionWorkChain.Step = {},
+        push: @escaping AuthenticatedSessionWorkChain.Step = {}
     ) -> AuthenticatedSessionWorkChain {
         AuthenticatedSessionWorkChain(
             hydrateBlockList: { await hydrate(); log.events.append("hydrated") },
             refreshEntitlements: { await entitlements(); log.events.append("entitlements") },
             processPendingUploads: { await uploads(); log.events.append("uploads") },
             bootstrapLocalState: { log.events.append("bootstrap") },
-            synchronizePushDevice: { log.events.append("push") },
+            synchronizePushDevice: { await push(); log.events.append("push") },
+            reportTimeZone: { log.events.append("timeZone") },
             isCurrentSession: { log.isCurrentSession }
         )
     }
@@ -65,7 +67,7 @@ struct AuthenticatedSessionWorkChainTests {
 
         entitlements.release()
         await run.value
-        #expect(log.events == ["hydrated", "entitlements", "uploads", "bootstrap", "push"])
+        #expect(log.events == ["hydrated", "entitlements", "uploads", "bootstrap", "push", "timeZone"])
     }
 
     @Test("The block list loads while the media-upload sweep is still out")
@@ -82,7 +84,7 @@ struct AuthenticatedSessionWorkChainTests {
 
         uploads.release()
         await run.value
-        #expect(log.events == ["entitlements", "hydrated", "uploads", "bootstrap", "push"])
+        #expect(log.events == ["entitlements", "hydrated", "uploads", "bootstrap", "push", "timeZone"])
     }
 
     @Test("Local bootstrap waits for a block list that answers last")
@@ -96,7 +98,7 @@ struct AuthenticatedSessionWorkChainTests {
 
         hydrate.release()
         await run.value
-        #expect(log.events == ["entitlements", "uploads", "hydrated", "bootstrap", "push"])
+        #expect(log.events == ["entitlements", "uploads", "hydrated", "bootstrap", "push", "timeZone"])
     }
 
     @Test("A session that changed while the head ran stops before the local bootstrap")
@@ -111,5 +113,20 @@ struct AuthenticatedSessionWorkChainTests {
         await run.value
 
         #expect(log.events == ["hydrated", "entitlements"])
+    }
+
+    @Test("A climber who signed out during the push sync does not report the next climber's zone")
+    func sessionChangeStopsTheTimeZoneReport() async {
+        let log = ChainLog()
+        let push = HeldStep()
+        let run = Task { await chain(log: log, push: { await push.run() }).run() }
+
+        await settle { push.didStart }
+        log.isCurrentSession = false
+        push.release()
+        await run.value
+
+        #expect(log.events.last == "push")
+        #expect(!log.events.contains("timeZone"))
     }
 }

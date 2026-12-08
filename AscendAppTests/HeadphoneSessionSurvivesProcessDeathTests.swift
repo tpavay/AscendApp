@@ -72,6 +72,10 @@ struct HeadphoneSessionSurvivesProcessDeathTests {
         #expect(heartbeat.heartbeat.state == .open)
         #expect(heartbeat.heartbeat.mode == mode.draftKind)
         #expect(heartbeat.userId == Lab.userId)
+        // A discarded session leaves no workout, so its heartbeat is the only record of whether
+        // motion ever arrived.
+        let reportedSamples = try #require(lab.heartbeats.published.last?.heartbeat.motionSampleCount)
+        #expect(reportedSamples <= draft.sampleCount)
 
         lab.simulateProcessDeath(session)
         // Asked about this session, not the whole process: other suites run their own sessions

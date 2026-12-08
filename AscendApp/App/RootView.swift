@@ -416,6 +416,7 @@ struct RootView: View {
                 processPendingUploads: { await uploadManager.processPendingUploads(modelContext: modelContext) },
                 bootstrapLocalState: { await bootstrapAuthenticatedLocalState(expectedUserId: expectedUserId) },
                 synchronizePushDevice: { await PushNotificationService.shared.synchronizeAuthenticatedDeviceIfNeeded() },
+                reportTimeZone: { await ClimberTimeZoneReporter.shared.reportIfChanged(userID: expectedUserId) },
                 isCurrentSession: { isCurrentAuthenticatedSession(expectedUserId) }
             ).run()
         }

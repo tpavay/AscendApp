@@ -58,6 +58,9 @@ final class FirestoreAttemptHeartbeatRepository: AttemptHeartbeatPublishing, @un
             "appVersion": appVersion
         ]
         data["climbId"] = heartbeat.climbId ?? NSNull()
+        if let motionSampleCount = heartbeat.motionSampleCount {
+            data["motionSampleCount"] = max(motionSampleCount, 0)
+        }
         switch heartbeat.state {
         case .open:
             data["endedAt"] = NSNull()

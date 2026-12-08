@@ -201,6 +201,25 @@ test("a period summary counts every climber the board ranks", () => {
   );
 });
 
+test("a frozen period keeps every climber's partial floors", () => {
+  const summary = summarizePeriodStandings(dedupeStandings([
+    row("user-a", 3_000, {totalWorkouts: 1, totalFloors: 12.5}),
+    row("user-b", 2_000, {totalWorkouts: 2, totalFloors: 150.25}),
+    row("user-c", 1_000, {totalWorkouts: 1, totalFloors: -4}),
+  ]));
+
+  assert.equal(summary.community.floors, 162.75);
+});
+
+test("a frozen floors total carries no binary noise", () => {
+  const summary = summarizePeriodStandings(dedupeStandings([
+    row("user-a", 3_000, {totalWorkouts: 1, totalFloors: 12.5}),
+    row("user-b", 2_000, {totalWorkouts: 1, totalFloors: 0.1}),
+  ]));
+
+  assert.equal(summary.community.floors, 12.6);
+});
+
 test("the most-climbs leaders stop at ten, in board order", () => {
   const rows = Array.from({length: 14}, (_unused, index) =>
     row(`user-${String(index).padStart(2, "0")}`, 20_000 - index * 100, {

@@ -89,7 +89,7 @@ struct ShareSheetSubjectTests {
     @Test
     func floorsAreStepsDividedBySixteenForAnyStairWork() {
         let workout = Workout(duration: 3_770, steps: 5_004, floors: 0, source: .manual)
-        #expect(ShareSheetSubjectBuilder.floorsText(workout: workout, climb: nil) == "313")
+        #expect(ShareSheetSubjectBuilder.floorsText(workout: workout, climb: nil) == FloorsClimbed.formatted(312.75))
     }
 
     @Test

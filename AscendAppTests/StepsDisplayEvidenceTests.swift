@@ -28,7 +28,7 @@ struct StepsDisplayEvidenceTests {
             date: Date().addingTimeInterval(-Double(daysAgo) * 86_400),
             duration: duration,
             steps: steps,
-            floors: steps / 16,
+            floors: Double(steps) / 16,
             source: .appleHealth
         )
     }
@@ -210,7 +210,7 @@ struct StepsDisplayEvidenceTests {
                 date: Date(),
                 duration: 1_800,
                 steps: steps,
-                floors: steps / 16,
+                floors: Double(steps) / 16,
                 source: source
             )
             return try await withAccessibilityAutomation {

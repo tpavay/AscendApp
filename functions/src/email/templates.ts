@@ -4,6 +4,7 @@ import {
 } from "./config";
 import {birthdaySubject, cleanFirstName} from "./birthday";
 import {escapeHtml} from "./html";
+import {floorsNoun, formatFloors} from "../floors";
 import type {
   BirthdayEmailPayload,
   EmailJobPayload,
@@ -1487,7 +1488,8 @@ function buildRecapActiveTextLines(payload: RecapActivePayload): string[] {
 
   const lines = [
     counted(payload.totalSteps, "step") + chipText(payload.stepsDelta),
-    counted(payload.totalFloors, "floor") + chipText(payload.floorsDelta),
+    `${formatFloors(payload.totalFloors)} ${floorsNoun(payload.totalFloors)}` +
+      chipText(payload.floorsDelta),
     `${counted(payload.climbsCompleted, "climb")} completed` +
       chipText(payload.climbsDelta),
   ];
@@ -1570,8 +1572,8 @@ function renderRecapActiveEmail(
         payload.stepsDelta,
       ],
       [
-        formatCount(payload.totalFloors),
-        nounFor(payload.totalFloors, "floor"),
+        formatFloors(payload.totalFloors),
+        floorsNoun(payload.totalFloors),
         payload.floorsDelta,
       ],
       [

@@ -16,11 +16,14 @@ struct LiveClimbSessionView: View {
     @State private var hasStartedRecording = false
     @State private var countdownRunID = 0
     @State private var showingHeadphoneRequirement = false
+    @State private var showingHeadphoneWarning = false
+    /// Set by Start Anyway on the warning, so the countdown it re-runs does not check again.
+    @State private var startsWithoutHeadphoneMotion = false
     @State private var showingMotionAccessRequirement = false
     @State private var didTrackMotionAccessRequirement = false
     @State private var motionAccessGate = HeadphoneMotionAccessGate()
+    @State private var presenceProbe = HeadphoneMotionPresenceProbe()
     @State private var showingCompatibleHeadphones = false
-    @State private var headphoneMotionService = HeadphoneMotionReadinessService.shared
     @State private var didTrackHeadphoneRequirement = false
     @State private var stepSyncValue = ""
     @State private var selectedTab: LiveClimbSessionTab = .justMe
@@ -49,6 +52,8 @@ struct LiveClimbSessionView: View {
 
     /// Where Ascend Mountain reads the climbers someone can filter the race to.
     private let mountainBoard: MountainRaceBoard
+    /// How hard a probe that saw no headphone motion stops the start, read fresh at every start.
+    private let presenceGateMode: () -> HeadphonePresenceGateMode
     private let liveTick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     /// How this session is drawn, read off the session the screen holds on every pass and never
@@ -70,15 +75,22 @@ struct LiveClimbSessionView: View {
         ))
         _mountainRace = State(initialValue: AscendMountainRace())
         mountainBoard = FirestoreLiveReplayLeaderboardRepository.shared
+        presenceGateMode = { HeadphonePresenceGateMode.current() }
     }
 
     init(
         viewModel: LiveClimbSessionViewModel,
         mountainBoard: MountainRaceBoard = FirestoreLiveReplayLeaderboardRepository.shared,
         mountainFilterStore: MountainRaceFilterRepository = FirestoreMountainRaceFilterRepository.shared,
-        athleteLooks: AthleteLookRepository = FirestoreAthleteLookRepository.shared
+        athleteLooks: AthleteLookRepository = FirestoreAthleteLookRepository.shared,
+        motionAccessGate: HeadphoneMotionAccessGate = HeadphoneMotionAccessGate(),
+        presenceProbe: HeadphoneMotionPresenceProbe = HeadphoneMotionPresenceProbe(),
+        presenceGateMode: @escaping () -> HeadphonePresenceGateMode = { HeadphonePresenceGateMode.current() }
     ) {
         _viewModel = State(initialValue: viewModel)
+        _motionAccessGate = State(initialValue: motionAccessGate)
+        _presenceProbe = State(initialValue: presenceProbe)
+        self.presenceGateMode = presenceGateMode
         // A session reopened mid-climb is already recording, so its first frame is the climb
         // rather than the pre-start chrome animating away.
         _hasStartedRecording = State(initialValue: viewModel.phase != .idle)
@@ -134,6 +146,10 @@ struct LiveClimbSessionView: View {
 
                 if showingHeadphoneRequirement {
                     headphoneRequiredOverlay
+                }
+
+                if showingHeadphoneWarning {
+                    headphoneWarningOverlay
                 }
 
                 if showingMotionAccessRequirement {
@@ -515,7 +531,7 @@ struct LiveClimbSessionView: View {
     }
 
     private var shouldKeepScreenAwake: Bool {
-        guard !showingHeadphoneRequirement else { return false }
+        guard !showingHeadphoneRequirement, !showingHeadphoneWarning else { return false }
 
         switch viewModel.phase {
         case .idle, .recording, .saving:
@@ -962,37 +978,16 @@ struct LiveClimbSessionView: View {
               viewModel.phase == .idle else { return }
 
         countdownValue = 3
-        // Motion & Fitness is settled before the countdown, so its alert meets a climber who is
-        // still looking at the screen instead of one who has already started climbing.
-        let motionAccess = await motionAccessGate.resolve()
-        guard !Task.isCancelled else { return }
-
-        headphoneMotionService.refresh()
-        switch HeadphoneSessionStartRequirement(
-            motionAccess: motionAccess,
-            headphones: headphoneMotionService.readiness
-        ) {
-        case .motionAccessBlocked:
-            showMotionAccessRequirement()
-            return
-        case .headphonesRequired:
-            showHeadphoneRequirement()
-            return
-        case .ready:
-            break
+        if !startsWithoutHeadphoneMotion {
+            guard await headphoneSessionMayStart() else { return }
         }
 
         showingHeadphoneRequirement = false
+        showingHeadphoneWarning = false
         showingMotionAccessRequirement = false
         viewModel.prepareBackgroundSessionForCountdown()
 
         for value in stride(from: 3, through: 1, by: -1) {
-            headphoneMotionService.refresh()
-            guard headphoneMotionService.readiness.canStartLiveClimb else {
-                showHeadphoneRequirement()
-                return
-            }
-
             countdownValue = value
             HapticsManager.shared.trigger(value == 1 ? .heavyImpact : .mediumImpact)
 
@@ -1001,23 +996,86 @@ struct LiveClimbSessionView: View {
             } catch {
                 return
             }
-
-            headphoneMotionService.refresh()
-            guard headphoneMotionService.readiness.canStartLiveClimb else {
-                showHeadphoneRequirement()
-                return
-            }
-        }
-
-        headphoneMotionService.refresh()
-        guard headphoneMotionService.readiness.canStartLiveClimb else {
-            showHeadphoneRequirement()
-            return
         }
 
         hasStartedRecording = true
         viewModel.start(modelContext: modelContext)
         await viewModel.refreshReplayLeaderboardIfNeeded(force: true)
+    }
+
+    /// Settles Motion & Fitness and the headphone check before the countdown. False when a screen
+    /// now stands in front of it, or the screen went away.
+    private func headphoneSessionMayStart() async -> Bool {
+        // Motion & Fitness is settled before the countdown, so its alert meets a climber who is
+        // still looking at the screen instead of one who has already started climbing.
+        let motionAccess = await motionAccessGate.resolve()
+        guard !Task.isCancelled else { return false }
+
+        // Only a sample proves headphones are connected (`HeadphoneMotionPresenceProbe`). Asked
+        // only once Motion & Fitness allows counting, because a refused stream is silent too, and
+        // never when the server has switched the check off.
+        let gate = presenceGateMode()
+        var probe: HeadphoneMotionPresenceProbeResult?
+        if gate.runsPresenceProbe, !motionAccess.blocksStepCounting {
+            probe = await presenceProbe.probe()
+            guard !Task.isCancelled else { return false }
+        }
+        viewModel.recordPresenceCheck(gate: gate, probe: probe)
+
+        switch HeadphoneSessionStartRequirement(
+            motionAccess: motionAccess,
+            headphones: probe?.presence,
+            gate: gate
+        ) {
+        case .motionAccessBlocked:
+            showMotionAccessRequirement()
+            return false
+        case .headphonesRequired:
+            showHeadphoneRequirement()
+            return false
+        case .headphonesNotDetected:
+            showHeadphoneWarning()
+            return false
+        case .ready:
+            return true
+        }
+    }
+
+    private func showHeadphoneWarning() {
+        countdownValue = 3
+        showingHeadphoneWarning = true
+        viewModel.cancelPreparedBackgroundSession()
+        trackHeadphoneWarning(.shown)
+    }
+
+    /// The warning's way through: the countdown runs on the probe already recorded.
+    private func startWithoutHeadphoneMotion() {
+        trackHeadphoneWarning(.startAnyway)
+        showingHeadphoneWarning = false
+        startsWithoutHeadphoneMotion = true
+        countdownValue = 3
+        countdownRunID += 1
+    }
+
+    private func retryAfterHeadphoneWarning() {
+        trackHeadphoneWarning(.tryAgain)
+        retryHeadphoneCountdown()
+    }
+
+    private func closeHeadphoneWarning() {
+        trackHeadphoneWarning(.close)
+        dismiss()
+    }
+
+    private func trackHeadphoneWarning(_ action: HeadphoneStartWarningAnalyticsEvent.Action) {
+        TelemetryManager.shared.track(
+            HeadphoneStartWarningAnalyticsEvent.startWarned(
+                mode: viewModel.mode.draftKind,
+                action: action,
+                gate: viewModel.presenceGateMode,
+                probe: viewModel.presenceProbe
+            )
+        )
     }
 
     private func showHeadphoneRequirement() {
@@ -1068,14 +1126,10 @@ struct LiveClimbSessionView: View {
         openURL(url)
     }
 
+    /// Runs the whole start again, probe included: only a fresh sample proves the pair is back.
     private func retryHeadphoneCountdown() {
-        headphoneMotionService.refresh()
-        guard headphoneMotionService.readiness.canStartLiveClimb else {
-            showingHeadphoneRequirement = true
-            return
-        }
-
         showingHeadphoneRequirement = false
+        showingHeadphoneWarning = false
         didTrackHeadphoneRequirement = false
         countdownValue = 3
         countdownRunID += 1
@@ -1173,8 +1227,27 @@ struct LiveClimbSessionView: View {
             primaryAction: retryHeadphoneCountdown,
             secondaryTitle: "Close",
             secondaryAction: { dismiss() },
-            tertiaryTitle: "See compatible headphones",
-            tertiaryAction: presentCompatibleHeadphones
+            links: [
+                LiveClimbOverlayLink(title: "See compatible headphones", action: presentCompatibleHeadphones),
+            ]
+        )
+    }
+
+    /// The `warn` mode's answer to a probe that saw nothing: the climber's pair may be fine and
+    /// simply quiet, so they are told and still get to climb.
+    private var headphoneWarningOverlay: some View {
+        liveClimbFullScreenOverlay(
+            iconName: "airpodspro",
+            title: "No headphone motion",
+            message: "Ascend counts your steps from motion sensors in your AirPods or Beats, and none has come through. Connect a compatible pair to this iPhone or start anyway.",
+            primaryTitle: "Start Anyway",
+            primaryAction: startWithoutHeadphoneMotion,
+            secondaryTitle: "Try Again",
+            secondaryAction: retryAfterHeadphoneWarning,
+            links: [
+                LiveClimbOverlayLink(title: "See compatible headphones", action: presentCompatibleHeadphones),
+                LiveClimbOverlayLink(title: "Close", isQuiet: true, action: closeHeadphoneWarning),
+            ]
         )
     }
 
@@ -1301,8 +1374,7 @@ struct LiveClimbSessionView: View {
         primaryAction: @escaping () -> Void,
         secondaryTitle: String,
         secondaryAction: @escaping () -> Void,
-        tertiaryTitle: String? = nil,
-        tertiaryAction: (() -> Void)? = nil
+        links: [LiveClimbOverlayLink] = []
     ) -> some View {
         ZStack {
             // Opaque: the countdown it stands in front of would otherwise show its numeral
@@ -1350,11 +1422,11 @@ struct LiveClimbSessionView: View {
                     }
                     .buttonStyle(.plain)
 
-                    if let tertiaryTitle, let tertiaryAction {
-                        Button(action: tertiaryAction) {
-                            Text(tertiaryTitle)
+                    ForEach(links) { link in
+                        Button(action: link.action) {
+                            Text(link.title)
                                 .font(.montserratSemiBold(size: 13))
-                                .foregroundStyle(.accent)
+                                .foregroundStyle(link.isQuiet ? AnyShapeStyle(.white.opacity(0.68)) : AnyShapeStyle(.accent))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 38)
                                 .contentShape(Rectangle())
@@ -1369,6 +1441,16 @@ struct LiveClimbSessionView: View {
         }
         .accessibilityElement(children: .contain)
     }
+}
+
+/// A text action under a full-screen overlay's two buttons.
+private struct LiveClimbOverlayLink: Identifiable {
+    let title: String
+    /// Drawn in white rather than the accent, for a way out that is not a recommendation.
+    var isQuiet = false
+    let action: () -> Void
+
+    var id: String { title }
 }
 
 #Preview {

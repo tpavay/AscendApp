@@ -128,7 +128,7 @@ struct ChampionRecapFixtures {
             percentileBand: rank.map { $0 <= 4 ? "Top 10%" : "Top 25%" },
             climbs: climbs,
             steps: steps,
-            floors: steps / 20,
+            floors: Double(steps) / 20,
             previousClimbs: max(climbs - 2, 0),
             previousSteps: max(steps - 3_100, 0),
             awardRank: awardRank,

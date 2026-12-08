@@ -66,15 +66,18 @@ enum ShareSheetSubjectBuilder {
         )
     }
 
-    /// Steps divided by 16 for any stair work; a landmark shows the share of its building's own
-    /// floors the attempt covered, so a finished climb reads the number Climb Detail shows.
+    /// The climb's own floors for any stair work - decimal when the climber stopped partway up
+    /// one; a landmark shows the share of its building's own floors the attempt covered, so a
+    /// finished climb reads the number Climb Detail shows.
     static func floorsText(workout: Workout, climb: Climb?) -> String? {
         guard workout.steps > 0 else { return nil }
         if let climb, climb.calculatedFloors > 0, climb.referenceStepCount > 0 {
             let floors = Double(climb.calculatedFloors) * Double(workout.steps) / Double(climb.referenceStepCount)
-            return ShareSheetFormat.integer(Int(floors.rounded()))
+            return FloorsClimbed.formatted(floors)
         }
-        return ShareSheetFormat.integer(FloorsClimbed.count(forSteps: workout.steps))
+        // A climb with steps and no floors stored states its steps' own floors, never a zero.
+        let floors = workout.floors > 0 ? workout.floors : Workout.stepsToFloors(workout.steps)
+        return FloorsClimbed.formatted(floors)
     }
 
     static func landmarkHeightText(climb: Climb, measurementSystem: MeasurementSystem) -> String {

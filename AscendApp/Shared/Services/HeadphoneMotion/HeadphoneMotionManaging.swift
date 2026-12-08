@@ -21,8 +21,8 @@ protocol HeadphoneMotionManaging: AnyObject {
 extension CMHeadphoneMotionManager: HeadphoneMotionManaging {}
 
 /// The climber's Motion & Fitness answer, which is what headphone motion is gated on.
-enum HeadphoneMotionAuthorizationState: Equatable, Sendable {
-    case notDetermined
+enum HeadphoneMotionAuthorizationState: String, Codable, Equatable, Sendable {
+    case notDetermined = "not_determined"
     case authorized
     case denied
     case restricted

@@ -52,7 +52,8 @@ struct LiveClimbActivityMetricsRow: View {
         LiveClimbMetricColumn(
             title: "Steps",
             value: state.steps.formatted(),
-            secondary: state.floorsLabel
+            secondary: state.floorsLabel,
+            secondaryWidthTemplate: state.floorsWidthTemplate
         )
     }
 

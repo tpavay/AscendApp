@@ -102,7 +102,7 @@ struct AscendMountainSessionHUD: View {
                 LiveClimbMetricFontSizing.paceTemplate,
                 LiveClimbMetricFontSizing.elapsedTemplate,
                 LiveClimbMetricFontSizing.template(
-                    for: Workout.stepsToFloors(viewModel.mode.targetStepCount ?? 99_999).formatted()
+                    for: FloorsClimbed.widestFormatted(upTo: Workout.stepsToFloors(viewModel.mode.targetStepCount ?? 99_999))
                 ),
             ],
             width: boxWidth - Self.statInset * 2,
@@ -112,7 +112,7 @@ struct AscendMountainSessionHUD: View {
         return HStack(spacing: Self.statSpacing) {
             stat(value: viewModel.currentPaceDisplay, label: "SPM", valueSize: valueSize)
             stat(value: viewModel.elapsedClock, label: "ELAPSED", valueSize: valueSize)
-            stat(value: viewModel.displayedFloors.formatted(), label: "FLOORS", valueSize: valueSize)
+            stat(value: FloorsClimbed.formatted(viewModel.displayedFloors), label: "FLOORS", valueSize: valueSize)
             if let beatsPerMinute {
                 stat(value: beatsPerMinute.formatted(), label: "BPM", valueSize: valueSize)
             }

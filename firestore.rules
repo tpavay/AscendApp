@@ -681,11 +681,12 @@ service cloud.firestore {
     // The test for dropping a field's type check is NOT "a Cloud Function reads it". It is whether
     // that function REJECTS or COERCES what it reads:
     //
-    //   - REJECTS, so the rule need not check it. `steps` and `floors` go through
+    //   - REJECTS, so the rule need not check it. `steps` goes through
     //     `nonNegativeIntegerValue` / `nonNegativeInteger`, and `durationSeconds` through
     //     `nonNegativeNumberValue` / `finiteNumber`, in `leaderboardStats`, `climbCompletions` and
-    //     `liveReplayLeaderboard`. Each guards on `typeof` and returns null, and null is
-    //     fail-closed - the workout simply does not count.
+    //     `liveReplayLeaderboard`. `floors` goes through `plausibleFloors` in `leaderboardStats`
+    //     (finite, non-negative, no more than steps). Each guards on `typeof` and returns null,
+    //     and null is fail-closed - the workout simply does not count.
     //   - COERCES, so the rule is the only thing standing between a client and a malformed
     //     server-derived projection. `startedAt` is the one: `timestampMillis` in both
     //     `climbCompletions` and `leaderboardStats` accepts a raw finite `number` as epoch millis,
@@ -1374,7 +1375,8 @@ service cloud.firestore {
           "endedAt",
           "outcome",
           "climbId",
-          "appVersion"
+          "appVersion",
+          "motionSampleCount"
         ]) &&
         request.resource.data.keys().hasAll([
           "schemaVersion",
@@ -1408,7 +1410,12 @@ service cloud.firestore {
             request.resource.data.climbId.size() <= 128)) &&
         (request.resource.data.get("appVersion", null) == null ||
           (request.resource.data.appVersion is string &&
-            request.resource.data.appVersion.size() <= 32));
+            request.resource.data.appVersion.size() <= 32)) &&
+        // Optional, from the build that added it: 50 Hz over the five-day duration cap fits.
+        (request.resource.data.get("motionSampleCount", null) == null ||
+          (request.resource.data.motionSampleCount is int &&
+            request.resource.data.motionSampleCount >= 0 &&
+            request.resource.data.motionSampleCount <= 50000000));
     }
 
     function isValidAthleteLookDocument() {

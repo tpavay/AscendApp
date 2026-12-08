@@ -30,7 +30,7 @@ enum AscendSchemaV5: VersionedSchema {
             AscendSchemaV5.WorkoutParticipation.self,
             WorkoutSyncOutboxEntry.self,
             ActiveHeadphoneWorkoutDraft.self,
-            LeaderboardStats.self,
+            AscendSchemaV7.LeaderboardStats.self,
             Routine.self,
             RoutineFolder.self,
             ClimbAttempt.self,

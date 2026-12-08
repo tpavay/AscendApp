@@ -47,7 +47,7 @@ The regression suite `AscendAppTests/HeadphoneSessionSurvivesProcessDeathTests.s
    Every `AppDiagnosticsRecorder` event reaches Sentry as a breadcrumb at its own level through `CrashlyticsBreadcrumbSink`.
    `MetricKitExitReporter` forwards each daily `MXAppExitMetric` as `app_exit_metrics`, the only count of background kills iOS offers.
    The same subscriber forwards each `MXCrashDiagnostic` as `app_crash_diagnostic`, with the `exceptionReason` text Sentry's own conversion omits, once per crash (`docs/firestore-disk-full-guard.md`, Visibility).
-   Every session writes `users/{uid}/attempt_heartbeats/{sessionID}` every sixty seconds (steps, duration, mode, `lastSeenAt` on the server clock, `state: open`), closes it with `state: ended` and the outcome, and the scheduled `flagStalledAttemptHeartbeats` writes `attempt_heartbeat_flags/{uid}__{sessionID}` for any heartbeat silent for five minutes before its end, then resolves the flag when the session resumes or ends.
+   Every session writes `users/{uid}/attempt_heartbeats/{sessionID}` every sixty seconds (steps, duration, mode, `motionSampleCount`, `lastSeenAt` on the server clock, `state: open`), closes it with `state: ended` and the outcome, and the scheduled `flagStalledAttemptHeartbeats` writes `attempt_heartbeat_flags/{uid}__{sessionID}` for any heartbeat silent for five minutes before its end, then resolves the flag when the session resumes or ends.
    The heartbeat document is owner-only in `firestore.rules` (`tests/firebase-rules/attempt-heartbeat-contract.test.mjs`); the flags are server-only.
    A heartbeat is a Firestore write, so on a persistent-cache process whose volume has reached the low-disk floor `FirestoreDiskGuard` refuses it before the SDK is asked and the checkpointer records `attempt_heartbeat_publish_failed`; nothing is queued (`docs/firestore-disk-full-guard.md`).
 
@@ -66,8 +66,10 @@ The report's section 8c is the device test plan for those: a baseline climb lock
 ## Querying what the server saw
 
 ```bash
-node scripts/firestore-query.mjs collection attempt_heartbeat_flags --env prod --confirm-production
-node scripts/firestore-query.mjs subcollection users/<uid>/attempt_heartbeats --env prod --confirm-production
+node scripts/firestore-query.mjs list attempt_heartbeat_flags --env prod --confirm-production
+node scripts/firestore-query.mjs list users/<uid>/attempt_heartbeats --env prod --confirm-production
 ```
+
+A session that counted nothing is explained by its own records: `docs/headphone-motion-diagnostics.md`.
 
 A flag with `resolvedAt: null` is a session the phone stopped counting and has not come back to; `resolution: resumed` carries the steps and duration it came back with.

@@ -9,7 +9,7 @@ struct HealthImportProvenance: Codable, Equatable, Sendable {
     /// What a recalculation replaced, so it can be put back.
     struct Recalculation: Codable, Equatable, Sendable {
         let previousSteps: Int
-        let previousFloors: Int
+        let previousFloors: Double
         let recalculatedAt: Date
     }
 

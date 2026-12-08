@@ -1,6 +1,7 @@
 import {onCall, HttpsError} from "firebase-functions/v2/https";
 import * as admin from "firebase-admin";
 import * as logger from "firebase-functions/logger";
+import {isValidTimeZone} from "./email/birthday";
 import {
   buildNextCommunicationPreferences,
   isAppLifecycleEmailConsentSource,
@@ -16,7 +17,8 @@ type LifecycleEventType =
   | "paywall_dismissed"
   | "notification_permission_observed"
   | "apple_health_integration_changed"
-  | "communication_preferences_updated";
+  | "communication_preferences_updated"
+  | "time_zone_observed";
 
 type PlainObject = Record<string, unknown>;
 
@@ -77,6 +79,7 @@ const lifecycleEventTypes = new Set<LifecycleEventType>([
   "notification_permission_observed",
   "apple_health_integration_changed",
   "communication_preferences_updated",
+  "time_zone_observed",
 ]);
 
 const validPaywallPlacements = new Set([
@@ -105,6 +108,8 @@ const validAppleHealthStatuses = new Set([
 const keyPattern = /^[a-z][a-z0-9_]{0,63}$/;
 
 const maxLifecycleKeyLength = 64;
+// The longest IANA name is about 30 characters; anything near this is not one.
+const maxTimeZoneLength = 64;
 const maxLifecycleKeyArrayLength = 20;
 const maxCoercionInputLength = 512;
 
@@ -329,6 +334,8 @@ function normalizeRequestData(data: unknown): NormalizedEvent {
     return normalizeAppleHealthIntegrationChanged(payload);
   case "communication_preferences_updated":
     return normalizeCommunicationPreferencesUpdated(payload);
+  case "time_zone_observed":
+    return normalizeTimeZoneObserved(payload);
   }
 }
 
@@ -435,6 +442,17 @@ function statePatchForEvent(
     }
     return {integrations: {appleHealth}};
   }
+
+  case "time_zone_observed":
+    // The one place a climber's own clock is recorded for every climber,
+    // whatever they answered about notifications: the recap, birthday and
+    // trial emails read it first (`email/climberTimeZone.ts`).
+    return {
+      device: {
+        timeZone: event.payload.timeZone,
+        timeZoneObservedAt: now,
+      },
+    };
 
   case "communication_preferences_updated":
     // No mirror here: communication_preferences/current is the only source of
@@ -632,6 +650,30 @@ function normalizeNotificationPermissionObserved(
     fieldNotes: [],
     payload: {status},
     type: "notification_permission_observed",
+  };
+}
+
+/**
+ * Validates the time zone the app's device clock is in.
+ * @param {PlainObject} payload Raw payload.
+ * @return {NormalizedEvent} Normalized event.
+ */
+function normalizeTimeZoneObserved(payload: PlainObject): NormalizedEvent {
+  const timeZone = payload.timeZone;
+  if (
+    typeof timeZone !== "string" ||
+    timeZone.length === 0 ||
+    timeZone.length > maxTimeZoneLength ||
+    !isValidTimeZone(timeZone)
+  ) {
+    throw invalidArgument("Unsupported time zone.");
+  }
+
+  return {
+    eventDocId: "time_zone_observed_v1",
+    fieldNotes: [],
+    payload: {timeZone},
+    type: "time_zone_observed",
   };
 }
 

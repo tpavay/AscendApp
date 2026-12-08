@@ -295,6 +295,7 @@ private struct ConnectedStub: WorkoutSyncConnectivityProviding {
 
 private struct BaselineSettingReader: RemoteConfigSettingReading {
     func integer(_ setting: RemoteConfigSetting) -> Int { 0 }
+    func string(_ setting: RemoteConfigSetting) -> String { setting.shippedDefault }
 }
 
 /// Answers the way `firestore.rules` does: a workout write needs a grant, an owner's delete does not.

@@ -385,7 +385,7 @@ final class HomeDashboardViewModel {
         let periodKey: String
         let periodStartAt: Date
         let totalSteps: Int
-        let totalFloors: Int
+        let totalFloors: Double
         let totalWorkouts: Int
         let totalDuration: TimeInterval
         let stepsPerMinute: Double

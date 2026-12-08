@@ -30,7 +30,7 @@ struct LeaderboardSessionCacheTests {
         displayName: String,
         photoURL: String?,
         steps: Int,
-        floors: Int,
+        floors: Double,
         timeFrame: LeaderboardTimeFrame = .weekly
     ) -> FirestoreLeaderboardStats {
         let period = timeFrame.currentPeriod(referenceDate: utcDate(year: 2026, month: 4, day: 10))

@@ -71,7 +71,7 @@ struct HomeThisWeekLineTests {
             date: date,
             duration: TimeInterval(minutes * 60),
             steps: steps,
-            floors: steps / 20,
+            floors: Double(steps) / 20,
             source: .headphoneMotion
         )
     }

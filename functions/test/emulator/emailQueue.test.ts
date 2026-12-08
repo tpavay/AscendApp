@@ -27,7 +27,22 @@ import {
   buildEmailJobId,
   enqueueLifecycleEmailIfAllowed,
 } from "../../src/email/queue.js";
-import type {EmailJobDocument} from "../../src/email/types.js";
+import type {
+  EmailJobDocument,
+  EmailJobPayload,
+  EmailType,
+} from "../../src/email/types.js";
+import {
+  dailyEmailDayKey,
+  dailyEmailDayRef,
+  dailyEmailRuleFor,
+  reserveDailyEmailDay,
+} from "../../src/email/dailyEmailCap.js";
+import {nextLocalDayAtHour} from "../../src/email/localSendTime.js";
+import {
+  buildActiveRecapEmailPayload,
+  buildRecapDedupeKey,
+} from "../../src/recapEmails.js";
 
 const EMAIL_JOBS = "email_jobs";
 const RATING_PROMPT_EVENT_ID = "rating_prompt_answered_v1";
@@ -293,6 +308,253 @@ test("a job still waiting when its type is switched off is never delivered",
     assert.equal(job.sentAt, null);
     assert.equal(sends.length, 0);
   });
+
+// =============================================================================
+// One email a day (email/dailyEmailCap.ts)
+// =============================================================================
+
+const CAP_ZONE = "Asia/Tokyo";
+const WEEKLY_RECAP_KEY = (climberUid: string) =>
+  buildRecapDedupeKey("weekly", "2026-W39", climberUid);
+
+/**
+ * Seeds a subscribed climber whose app reported `CAP_ZONE`.
+ * @param {string} climberUid - Climber uid
+ * @return {Promise<void>}
+ */
+async function seedCappedClimber(climberUid: string): Promise<void> {
+  await seedUser(climberUid, `${climberUid}@example.com`);
+  await db.doc(`users/${climberUid}/lifecycle/state`).set({
+    device: {timeZone: CAP_ZONE},
+  });
+}
+
+/**
+ * The climber's day document for today on `CAP_ZONE`'s clock.
+ * @param {string} climberUid - Climber uid
+ * @return {admin.firestore.DocumentReference} The day document
+ */
+function todayRef(climberUid: string): admin.firestore.DocumentReference {
+  return dailyEmailDayRef(
+    db,
+    climberUid,
+    dailyEmailDayKey(new Date(), CAP_ZONE)
+  );
+}
+
+/**
+ * Holds today for a climber's weekly recap, the way the recap send sweep
+ * does before their morning.
+ * @param {string} climberUid - Climber uid
+ * @return {Promise<void>}
+ */
+async function reserveTodayForRecap(climberUid: string): Promise<void> {
+  await reserveDailyEmailDay(db, {
+    dayKey: dailyEmailDayKey(new Date(), CAP_ZONE),
+    dedupeKey: WEEKLY_RECAP_KEY(climberUid),
+    emailType: "weekly_recap_active",
+    priority: dailyEmailRuleFor("weekly_recap_active")?.priority ?? 0,
+    timeZone: CAP_ZONE,
+    uid: climberUid,
+  });
+}
+
+/**
+ * Queues one job for a climber.
+ * @param {string} climberUid - Climber uid
+ * @param {EmailType} emailType - Email type
+ * @param {string} dedupeKey - Dedupe key
+ * @param {EmailJobPayload} payload - Payload
+ * @return {Promise<string>} The job's id
+ */
+async function queueFor(
+  climberUid: string,
+  emailType: EmailType,
+  dedupeKey: string,
+  payload: EmailJobPayload
+): Promise<string> {
+  const outcome = await enqueueLifecycleEmailIfAllowed(db, {
+    dedupeKey,
+    emailType,
+    payload,
+    recipientEmail: `${climberUid}@example.com`,
+    sourceRef: null,
+    uid: climberUid,
+  });
+  assert.equal(outcome, "queued");
+  return buildEmailJobId(dedupeKey);
+}
+
+const birthdayPayload: EmailJobPayload = {
+  ctaUrl: "https://ascendstepper.com/go?src=email-birthday",
+  firstName: "Sam",
+};
+
+const weeklyRecapPayload = (): EmailJobPayload =>
+  buildActiveRecapEmailPayload("weekly", "Sep 21-27, 2026", {
+    awardRank: null,
+    calendar: [],
+    climberCount: 5,
+    climbs: 2,
+    currentStreakWeeks: 1,
+    firstAscents: [],
+    floors: 20,
+    landmarksFinished: [],
+    percentileBand: null,
+    previousClimbs: null,
+    previousFloors: null,
+    previousSteps: null,
+    rank: 2,
+    steps: 1000,
+  });
+
+test("a drop processed on a climber's recap morning waits for the next morning",
+  async () => {
+    const climber = "cap-drop";
+    await seedCappedClimber(climber);
+    await reserveTodayForRecap(climber);
+    const jobId = await queueFor(
+      climber,
+      "drop_announcement",
+      "drop:cap-test:cap-drop",
+      {} as EmailJobPayload
+    );
+
+    const before = new Date();
+    await processEmailJobs.run({} as never);
+
+    const job = await readJob(jobId);
+    assert.equal(job.status, "queued");
+    assert.equal(job.dailyCapDeferrals, 1);
+    assert.equal(
+      job.readyAt.toDate().toISOString(),
+      nextLocalDayAtHour(before, CAP_ZONE, 9).toISOString()
+    );
+    assert.equal(sends.length, 0);
+    const day = await todayRef(climber).get();
+    assert.equal(day.get("dedupeKey"), WEEKLY_RECAP_KEY(climber));
+    assert.equal(day.get("state"), "reserved");
+  });
+
+test("the recap that reserved the morning is sent and marks the day sent",
+  async () => {
+    const climber = "cap-recap";
+    await seedCappedClimber(climber);
+    await reserveTodayForRecap(climber);
+    const jobId = await queueFor(
+      climber,
+      "weekly_recap_active",
+      WEEKLY_RECAP_KEY(climber),
+      weeklyRecapPayload()
+    );
+
+    await processEmailJobs.run({} as never);
+
+    assert.equal((await readJob(jobId)).status, "sent");
+    assert.equal(sends.length, 1);
+    assert.equal((await todayRef(climber).get()).get("state"), "sent");
+  });
+
+test("a birthday on a day another email already went out is skipped, not moved",
+  async () => {
+    const climber = "cap-birthday";
+    await seedCappedClimber(climber);
+    await reserveTodayForRecap(climber);
+    await queueFor(
+      climber,
+      "weekly_recap_active",
+      WEEKLY_RECAP_KEY(climber),
+      weeklyRecapPayload()
+    );
+    await processEmailJobs.run({} as never);
+    assert.equal(sends.length, 1);
+
+    const birthdayJobId = await queueFor(
+      climber,
+      "birthday",
+      "birthday-email:2026:cap-birthday",
+      birthdayPayload
+    );
+    await processEmailJobs.run({} as never);
+
+    assert.equal((await readJob(birthdayJobId)).status, "skipped");
+    assert.equal(sends.length, 1, "one email that day");
+  });
+
+test("two emails processed in the same run still leave one for the day",
+  async () => {
+    const climber = "cap-same-run";
+    await seedCappedClimber(climber);
+    const firstJobId = await queueFor(
+      climber,
+      "birthday",
+      "birthday-email:2026:cap-same-run",
+      birthdayPayload
+    );
+    const secondJobId = await queueFor(
+      climber,
+      "weekly_recap_active",
+      WEEKLY_RECAP_KEY(climber),
+      weeklyRecapPayload()
+    );
+
+    await processEmailJobs.run({} as never);
+
+    const statuses = [
+      (await readJob(firstJobId)).status,
+      (await readJob(secondJobId)).status,
+    ].sort();
+    assert.equal(sends.length, 1);
+    assert.ok(statuses.includes("sent"));
+    // Whichever went second gave way: the birthday for good, the recap to
+    // the next morning.
+    assert.ok(
+      statuses.includes("skipped") || statuses.includes("queued"),
+      statuses.join(",")
+    );
+  });
+
+test("a rating reply is not held back by the day's other email", async () => {
+  const climber = "cap-rating";
+  await seedCappedClimber(climber);
+  await queueFor(
+    climber,
+    "birthday",
+    "birthday-email:2026:cap-rating",
+    birthdayPayload
+  );
+  await processEmailJobs.run({} as never);
+  assert.equal(sends.length, 1);
+
+  const eventRef = await seedRatingPromptAnswer("yes", climber);
+  await runProducerFor(eventRef, climber);
+  await processEmailJobs.run({} as never);
+
+  const job = await readJob(
+    buildEmailJobId(buildRatingPromptEmailDedupeKey(climber))
+  );
+  assert.equal(job.status, "sent");
+  assert.equal(sends.length, 2);
+});
+
+test("an email that could not be sent gives its day back", async () => {
+  const climber = "cap-release";
+  await seedCappedClimber(climber);
+  // A drop job with no drop in it cannot render.
+  const jobId = await queueFor(
+    climber,
+    "drop_announcement",
+    "drop:broken:cap-release",
+    {} as EmailJobPayload
+  );
+
+  await processEmailJobs.run({} as never);
+
+  const job = await readJob(jobId);
+  assert.equal(job.status, "failed");
+  assert.equal(job.lastErrorCode, "invalid_payload");
+  assert.equal((await todayRef(climber).get()).exists, false);
+});
 
 /**
  * Reduces a stored job to the fields this suite reasons about.

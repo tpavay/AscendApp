@@ -34,8 +34,8 @@ struct ShareTotalsSnapshot: Equatable, Sendable {
     let periodCaption: String
     let steps: Int
     let durationSeconds: Int
-    /// Steps divided by 16, summed over the period's climbs.
-    let floors: Int
+    /// Steps divided by 16, summed over the period's climbs: decimal, like every floor count.
+    let floors: Double
     let climbs: Int
 
     /// The current month's grid: its name (`OCTOBER`), how many empty cells precede day 1 in a
@@ -60,7 +60,7 @@ struct ShareTotalsSnapshot: Equatable, Sendable {
     let yearStanding: Standing?
 
     var stepsText: String { steps.formatted(.number.grouping(.automatic)) }
-    var floorsText: String { floors.formatted(.number.grouping(.automatic)) }
+    var floorsText: String { FloorsClimbed.formatted(floors) }
     var climbsText: String { "\(climbs)" }
     var durationText: String { ShareSheetFormat.clock(durationSeconds) }
 

@@ -403,7 +403,8 @@ final class HeadphoneSessionCheckpointer {
             startedAt: draft.startedAt,
             climbId: draft.climbId,
             state: state,
-            outcome: outcome
+            outcome: outcome,
+            motionSampleCount: draft.sampleCount
         )
         let publisher = heartbeatPublisher
         let diagnostics = diagnostics

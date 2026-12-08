@@ -123,7 +123,6 @@ struct LeaderboardServiceTests {
             #expect(stats.totalWorkouts == 0)
             #expect(stats.totalDuration == 0)
             #expect(stats.stepsPerMinute == 0)
-            #expect(stats.needsSync)
         }
     }
 
@@ -192,7 +191,7 @@ struct LeaderboardServiceTests {
         date: Date,
         duration: TimeInterval,
         steps: Int,
-        floors: Int,
+        floors: Double,
         ownerUserId: String? = nil
     ) -> Workout {
         let workout = Workout(

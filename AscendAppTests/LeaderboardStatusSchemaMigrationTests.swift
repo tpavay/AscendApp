@@ -20,8 +20,8 @@ struct LeaderboardStatusSchemaMigrationTests {
     func theLiveSchemaIsTheOneTheStageEndsAt() {
         // Later stages chain on from V6, so this suite's own step is the one before the last.
         #expect(AscendMigrationPlan.schemas.contains { $0 == AscendSchemaV6.self })
-        #expect(AscendLocalStore.currentSchema is AscendSchemaV7.Type)
-        #expect(AscendMigrationPlan.schemas.last is AscendSchemaV7.Type)
+        #expect(AscendLocalStore.currentSchema is AscendSchemaV8.Type)
+        #expect(AscendMigrationPlan.schemas.last is AscendSchemaV8.Type)
         #expect(AscendMigrationPlan.stages.count == AscendMigrationPlan.schemas.count - 1)
     }
 

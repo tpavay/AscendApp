@@ -19,9 +19,8 @@
  * backfill script (scripts/backfill-leaderboard-stats.mjs) all call
  * `reconcileLeaderboardStats`. Never fork per-trigger logic.
  *
- * Two rules narrow it further for climbs nobody measured: a long one faster
- * than 160 steps a minute does not count (`isOverSustainedLimit`), and a
- * session stored twice counts once (sessionDedupe.ts).
+ * One more rule narrows it for climbs nobody measured: a session stored
+ * twice counts once (sessionDedupe.ts).
  *
  * WHAT THIS DOES NOT DO. Every workout document is still authored by the
  * device: there is no App Check attestation and no server-side sensor
@@ -134,39 +133,6 @@ export const MAX_AVERAGE_STEPS_PER_MINUTE = 220;
  */
 export const MAX_UNMEASURED_AVERAGE_STEPS_PER_MINUTE = 220;
 export const MAX_WORKOUT_DURATION_SECONDS = 24 * 60 * 60;
-
-/**
- * The limit on a long climb Ascend did not measure: from twenty minutes up, one
- * averaging more than 160 steps a minute is saved and never counts on a board.
- *
- * Nobody is told and nothing on the climb says so. It exists because a count
- * inflated by a bad Health read or a bad writer can sit well under the 220
- * ceiling for three quarters of an hour, a pace the headphone-measured climbs
- * in production never came near (117 a minute at that length on 2026-12-05).
- * 220 stays the outer line, and a live climb is not subject to this.
- *
- * Mirrors `ClimbPacePolicy.isOverSustainedLimit` on the device, held together
- * by `SharedTestVectors/climb-pace-policy-vector.json`.
- */
-export const SUSTAINED_UNMEASURED_STEPS_PER_MINUTE = 160;
-export const SUSTAINED_MINIMUM_DURATION_SECONDS = 20 * 60;
-
-/**
- * Whether a climb is a long unmeasured one faster than the sustained limit.
- * @param {string} source The workout's stored `source`.
- * @param {number} steps Its steps.
- * @param {number} durationSeconds Its duration.
- * @return {boolean} True when it must not count.
- */
-export function isOverSustainedLimit(
-  source: string,
-  steps: number,
-  durationSeconds: number
-): boolean {
-  return source !== LIVE_SENSOR_SOURCE &&
-    durationSeconds >= SUSTAINED_MINIMUM_DURATION_SECONDS &&
-    steps * 60 > SUSTAINED_UNMEASURED_STEPS_PER_MINUTE * durationSeconds;
-}
 
 /**
  * The cadence ceiling for one workout origin.
@@ -425,7 +391,7 @@ export function parseEligibleWorkout(
   const startedAtMillis = timestampMillis(data.startedAt);
   const durationSeconds = finiteNumber(data.durationSeconds);
   const steps = nonNegativeInteger(data.steps);
-  const floors = nonNegativeInteger(data.floors);
+  const floors = plausibleFloors(data.floors, steps);
   if (
     startedAtMillis === null ||
     durationSeconds === null ||
@@ -444,9 +410,6 @@ export function parseEligibleWorkout(
 
   const ceiling = maxAverageStepsPerMinute(data.source);
   if (steps / (durationSeconds / 60) > ceiling) {
-    return null;
-  }
-  if (isOverSustainedLimit(data.source, steps, durationSeconds)) {
     return null;
   }
 
@@ -513,7 +476,7 @@ export function aggregateForPeriod(
   const minutes = totalDuration / 60;
   return {
     totalSteps,
-    totalFloors,
+    totalFloors: roundedFloorsTotal(totalFloors),
     totalWorkouts,
     totalDuration,
     stepsPerMinute: minutes > 0 ? totalSteps / minutes : 0,
@@ -1364,6 +1327,44 @@ function timestampMillis(value: unknown): number | null {
  */
 function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * A workout's floors, when its steps can account for them.
+ *
+ * Floors are decimal: a climber can stop partway up a floor, so 12.5 is as
+ * real as 12. A count from every build before decimal floors is a whole
+ * number and parses unchanged. What is refused is a value no climb can hold -
+ * not a finite number, negative, or more floors than the climb has steps. A
+ * floor is never fewer than one step, whatever rate converted it (early builds
+ * let a climber choose their own), so that bound rejects nothing any build
+ * wrote while still refusing a document that claims a million floors.
+ * @param {unknown} value Raw `floors`.
+ * @param {number | null} steps The workout's parsed steps.
+ * @return {number | null} The floors, or null when they cannot be counted.
+ */
+export function plausibleFloors(
+  value: unknown,
+  steps: number | null
+): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  if (steps === null || value > steps) {
+    return null;
+  }
+  return value;
+}
+
+/**
+ * A summed floors total without the binary noise of adding decimals: 12.5 and
+ * 0.1 sum to 12.6, not 12.600000000000001. Three places is finer than anything
+ * a climber types or is shown, and exact for every whole and sixteenth total.
+ * @param {number} total The raw sum.
+ * @return {number} The total, rounded to three decimal places.
+ */
+export function roundedFloorsTotal(total: number): number {
+  return Math.round(total * 1000) / 1000;
 }
 
 /**
